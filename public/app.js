@@ -4,6 +4,7 @@ const toastRoot = document.getElementById('toast-root');
 
 let pollTimer = null;
 let cachedOverview = null;
+let lastDashboardSignature = null;
 let editorDraft = null;
 
 function esc(str) {
@@ -20,9 +21,7 @@ function showToast(message, type = 'default') {
   el.className = `toast ${type}`;
   el.textContent = message;
   toastRoot.appendChild(el);
-  setTimeout(() => {
-    el.remove();
-  }, 3000);
+  setTimeout(() => el.remove(), 3000);
 }
 
 async function copyText(text, label = 'Copied to clipboard') {
@@ -65,11 +64,12 @@ function stopPolling() {
 }
 
 function navigate(path) {
-  if (window.location.pathname + window.location.search === path) {
+  const target = path || '/';
+  if (window.location.pathname + window.location.search === target) {
     renderRoute();
     return;
   }
-  window.history.pushState({}, '', path);
+  window.history.pushState({}, '', target);
   renderRoute();
 }
 
@@ -85,6 +85,34 @@ async function api(url, options = {}) {
   return data;
 }
 
+// ==================== INTERACTIVE 3D TILT + SPECULAR GLARE ====================
+const prefersReducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+function bind3DTilt(root = document) {
+  if (prefersReducedMotion) return;
+  root.querySelectorAll('.tilt-card').forEach((card) => {
+    if (card.dataset.tiltBound) return;
+    card.dataset.tiltBound = '1';
+    const maxDeg = Number(card.getAttribute('data-tilt-max') || 6);
+
+    card.addEventListener('pointermove', (e) => {
+      const rect = card.getBoundingClientRect();
+      if (!rect.width || !rect.height) return;
+      const x = (e.clientX - rect.left) / rect.width;
+      const y = (e.clientY - rect.top) / rect.height;
+      const rotY = (x - 0.5) * (maxDeg * 2);
+      const rotX = (0.5 - y) * (maxDeg * 2);
+      card.style.setProperty('--mx', `${(x * 100).toFixed(1)}%`);
+      card.style.setProperty('--my', `${(y * 100).toFixed(1)}%`);
+      card.style.transform = `perspective(950px) rotateX(${rotX.toFixed(2)}deg) rotateY(${rotY.toFixed(2)}deg) translateZ(6px)`;
+    });
+
+    card.addEventListener('pointerleave', () => {
+      card.style.transform = '';
+    });
+  });
+}
+
 function renderTopbar(active = 'dashboard', isPublicMinimal = false) {
   if (isPublicMinimal) {
     topbarEl.innerHTML = `
@@ -95,7 +123,7 @@ function renderTopbar(active = 'dashboard', isPublicMinimal = false) {
           <span class="brand-sub">Verified · Zero AI</span>
         </a>
         <div class="nav-links">
-          <a href="/" class="btn btn-ghost btn-sm" data-nav="/">Dashboard</a>
+          <a href="/" class="btn btn-secondary btn-sm" data-nav="/">← Dashboard</a>
         </div>
       </div>
     `;
@@ -120,14 +148,17 @@ function renderTopbar(active = 'dashboard', isPublicMinimal = false) {
   bindNavLinks(topbarEl);
 }
 
-function bindNavLinks(root = document) {
-  root.querySelectorAll('[data-nav]').forEach((el) => {
-    el.addEventListener('click', (e) => {
-      if (e.metaKey || e.ctrlKey || e.shiftKey) return;
-      e.preventDefault();
-      navigate(el.getAttribute('data-nav'));
-    });
-  });
+// Single global delegated SPA link handler so clicks NEVER drop during re-renders
+document.addEventListener('click', (e) => {
+  const link = e.target.closest('a[data-nav]');
+  if (!link) return;
+  if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return;
+  e.preventDefault();
+  navigate(link.getAttribute('data-nav'));
+});
+
+function bindNavLinks() {
+  // Navigation is handled globally via delegation above.
 }
 
 function statusBadge(status) {
@@ -137,77 +168,97 @@ function statusBadge(status) {
 }
 
 function originBadge(source) {
-  if (source === 'claude_mcp') return `<span class="badge badge-claude">Claude MCP</span>`;
+  if (source === 'claude_mcp') return `<span class="badge badge-claude">✦ Claude MCP</span>`;
   return `<span class="badge badge-human">Human Edited</span>`;
 }
 
-// ==================== VIEW 1: DASHBOARD ====================
+// ==================== VIEW 1: 3D DASHBOARD ====================
 async function renderDashboard() {
   stopPolling();
+  lastDashboardSignature = null;
   renderTopbar('dashboard');
-  mainEl.innerHTML = `<div class="loading-state">Loading workspace…</div>`;
+  mainEl.innerHTML = `<div class="loading-state">Loading 3D Compliance Vault…</div>`;
 
   const loadAndPaint = async (isBackground = false) => {
     try {
       const [overview, listData, logData] = await Promise.all([
         api('/api/overview'),
         api('/api/assessments'),
-        api('/api/mcp-logs?limit=12'),
+        api('/api/mcp-logs?limit=10'),
       ]);
+      if (window.location.pathname !== '/') return;
+
       cachedOverview = overview;
       const assessments = listData.assessments || [];
       const logs = logData.logs || [];
+      const recentAttempts = overview.recentAttempts || [];
 
-      if (window.location.pathname !== '/') return;
+      const sig = JSON.stringify({
+        a: assessments.map((x) => `${x.id}:${x.updatedAt}:${x.stats.attemptCount}:${x.stats.passCount}`),
+        l: logs.map((x) => x.id),
+        r: recentAttempts.map((x) => x.receiptId),
+      });
+      if (isBackground && sig === lastDashboardSignature) return;
+      lastDashboardSignature = sig;
 
       mainEl.innerHTML = `
         <div class="page-header">
           <div>
-            <h1 class="page-title">${esc(overview.org.name)} — Compliance Hub</h1>
-            <p class="page-subtitle">Claude writes the quiz from any policy doc or photo via MCP. PolicyPass hosts, grades deterministically, and issues SHA-256 sign-off certificates.</p>
+            <h1 class="page-title">${esc(overview.org.name)} — Compliance Vault</h1>
+            <p class="page-subtitle">Claude reads your docs &amp; writes quizzes via MCP. PolicyPass hosts, grades deterministically, and issues holographic SHA-256 certificates.</p>
           </div>
           <div class="flex-row">
-            <a href="/api/export/csv" class="btn btn-secondary btn-sm">↓ Export Audit CSV</a>
+            <a href="/api/export/csv" class="btn btn-secondary btn-sm">↓ Export CSV</a>
             <a href="/connect" class="btn btn-primary btn-sm" data-nav="/connect">Connect Claude</a>
           </div>
         </div>
 
-        <div class="mcp-banner">
+        <section class="hero-3d tilt-card" data-tilt-max="2.5">
           <div>
-            <div class="mcp-banner-title">
-              <span class="pulse-dot"></span>
-              <span>Live Remote MCP Endpoint — Ready for Claude</span>
+            <div class="hero-eyebrow"><span class="pulse-dot"></span><span>Live Remote MCP Endpoint</span></div>
+            <div class="mcp-banner-title">Plug your customer's Claude directly into PolicyPass</div>
+            <p class="mcp-banner-sub">Paste any SOP, email, or photo into Claude — it creates live quizzes and reads pass reports with <strong>zero AI keys inside this app</strong>.</p>
+            <div class="flex-row">
+              <code class="mcp-url-pill">${esc(overview.mcpUrl)}</code>
+              <button class="btn btn-light btn-sm" id="copy-mcp-btn">Copy MCP URL</button>
+              <a href="/connect" class="btn btn-secondary btn-sm" data-nav="/connect">Setup Steps →</a>
             </div>
-            <p class="mcp-banner-sub">Add this URL in Claude.ai → Settings → Connectors → Add custom connector. Customer's Claude plan pays for AI.</p>
           </div>
-          <div class="flex-row">
-            <code class="mcp-url-pill">${esc(overview.mcpUrl)}</code>
-            <button class="btn btn-light btn-sm" id="copy-mcp-btn">Copy URL</button>
+
+          <div class="cube-stage" aria-hidden="true">
+            <div class="cube-3d">
+              <div class="cube-face face-front"><strong>0 AI</strong><span>Inside</span></div>
+              <div class="cube-face face-back"><strong>MCP</strong><span>Live</span></div>
+              <div class="cube-face face-right"><strong>SHA</strong><span>256</span></div>
+              <div class="cube-face face-left"><strong>$0</strong><span>Tokens</span></div>
+              <div class="cube-face face-top"><strong>99%</strong><span>Margin</span></div>
+              <div class="cube-face face-bottom"><strong>PASS</strong><span>Vault</span></div>
+            </div>
           </div>
-        </div>
+        </section>
 
         <div class="kpi-grid">
-          <div class="kpi-card">
+          <div class="kpi-card tilt-card" data-tilt-max="8">
             <div class="kpi-label">Live Policies</div>
             <div class="kpi-value">${overview.liveCount}</div>
             <div class="kpi-hint">${overview.draftCount} draft · ${overview.assessmentCount} total</div>
           </div>
-          <div class="kpi-card">
+          <div class="kpi-card tilt-card" data-tilt-max="8">
             <div class="kpi-label">Total Sign-Offs</div>
             <div class="kpi-value">${overview.totalAttempts}</div>
-            <div class="kpi-hint">${overview.totalPassed} passed verified</div>
+            <div class="kpi-hint">${overview.totalPassed} verified passed</div>
           </div>
-          <div class="kpi-card">
+          <div class="kpi-card tilt-card" data-tilt-max="8">
             <div class="kpi-label">Pass Rate</div>
             <div class="kpi-value emerald">${overview.overallPassRate}%</div>
             <div class="kpi-hint">Deterministic grading</div>
           </div>
-          <div class="kpi-card">
-            <div class="kpi-label">Claude MCP Calls</div>
+          <div class="kpi-card tilt-card" data-tilt-max="8">
+            <div class="kpi-label">MCP Calls</div>
             <div class="kpi-value indigo">${overview.mcpCallCount}</div>
-            <div class="kpi-hint">Live synced feed</div>
+            <div class="kpi-hint">Real-time sync</div>
           </div>
-          <div class="kpi-card">
+          <div class="kpi-card tilt-card" data-tilt-max="8">
             <div class="kpi-label">App AI Cost</div>
             <div class="kpi-value emerald">$0.00</div>
             <div class="kpi-hint">0 API keys inside</div>
@@ -219,7 +270,7 @@ async function renderDashboard() {
             <div class="card">
               <div class="card-header">
                 <h2 class="card-title">Policy Assessments (${assessments.length})</h2>
-                <span class="text-sm text-muted">Auto-refreshes every 5s for live Claude updates</span>
+                <span class="text-sm text-muted">Smart auto-sync enabled</span>
               </div>
               ${assessments.length === 0 ? `
                 <div class="loading-state">
@@ -230,7 +281,7 @@ async function renderDashboard() {
                 const pct = a.stats.passRate;
                 const fillCls = a.stats.attemptCount === 0 ? '' : pct >= 75 ? '' : pct >= 50 ? 'warn' : 'low';
                 return `
-                  <article class="assessment-item">
+                  <article class="assessment-item tilt-card" data-tilt-max="3.2">
                     <div class="assessment-top">
                       <div>
                         <h3 class="assessment-title">${esc(a.title)}</h3>
@@ -239,12 +290,12 @@ async function renderDashboard() {
                           ${originBadge(a.updatedBy)}
                           <span class="badge badge-mono">v${a.version} · ${esc(a.policyVersionHash.slice(0, 8))}</span>
                           <span>${esc(a.department)}</span>
-                          <span>· ${a.questions.length} Qs · Pass ≥ ${a.passingScore}%</span>
+                          <span>· ${a.questions.length} Qs · ≥ ${a.passingScore}%</span>
                           <span>· Due ${esc(a.dueDate)}</span>
                         </div>
                       </div>
                       <div style="text-align:right">
-                        <div style="font-size:18px;font-weight:700">${a.stats.attemptCount > 0 ? `${pct}%` : '—'}</div>
+                        <div style="font-size:20px;font-weight:800;color:#fff">${a.stats.attemptCount > 0 ? `${pct}%` : '—'}</div>
                         <div class="text-sm text-muted">${a.stats.passCount}/${a.stats.attemptCount} passed</div>
                       </div>
                     </div>
@@ -253,12 +304,12 @@ async function renderDashboard() {
                       <div class="progress-bar">
                         <div class="progress-fill ${fillCls}" style="width:${a.stats.attemptCount === 0 ? 0 : pct}%"></div>
                       </div>
-                      <span class="text-sm text-muted">${a.stats.uniquePassedCount}/${a.targetLearners} team certified</span>
+                      <span class="text-sm text-muted">${a.stats.uniquePassedCount}/${a.targetLearners} certified</span>
                     </div>
 
                     <div class="assessment-actions">
                       <a href="/q/${esc(a.slug)}" class="btn btn-primary btn-sm" data-nav="/q/${esc(a.slug)}">Open Live Quiz</a>
-                      <button class="btn btn-secondary btn-sm" data-copy="${esc(shareUrl)}">Copy Share Link</button>
+                      <button class="btn btn-secondary btn-sm" data-copy="${esc(shareUrl)}">Copy Link</button>
                       <a href="/edit/${esc(a.id)}" class="btn btn-secondary btn-sm" data-nav="/edit/${esc(a.id)}">Edit &amp; Audit</a>
                       <a href="/api/export/csv?assessment=${encodeURIComponent(a.id)}" class="btn btn-ghost btn-sm">CSV</a>
                     </div>
@@ -266,13 +317,45 @@ async function renderDashboard() {
                 `;
               }).join('')}
             </div>
+
+            <div class="card">
+              <div class="card-header">
+                <h2 class="card-title">Recent Verified Certificates</h2>
+                <span class="text-sm text-muted">Click any Receipt ID to inspect SHA-256 proof</span>
+              </div>
+              <div class="table-wrap">
+                <table>
+                  <thead>
+                    <tr>
+                      <th>Employee</th>
+                      <th>Policy</th>
+                      <th>Score</th>
+                      <th>Receipt Proof</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    ${recentAttempts.map((r) => `
+                      <tr>
+                        <td>
+                          <div style="color:#fff;font-weight:600">${esc(r.employeeName)}</div>
+                          <div class="text-sm text-muted">${fmtRelative(r.issuedAt)}</div>
+                        </td>
+                        <td>${esc(r.assessmentTitle)}</td>
+                        <td><span class="badge ${r.passed ? 'badge-live' : 'badge-fail'}">${r.scorePercent}% ${r.passed ? 'PASS' : 'FAIL'}</span></td>
+                        <td><a href="/verify/${esc(r.receiptId)}" class="mono" data-nav="/verify/${esc(r.receiptId)}">${esc(r.receiptId)} →</a></td>
+                      </tr>
+                    `).join('')}
+                  </tbody>
+                </table>
+              </div>
+            </div>
           </div>
 
           <div>
-            <div class="card">
+            <div class="card tilt-card" data-tilt-max="4">
               <div class="card-header">
                 <h2 class="card-title">Live Claude MCP Feed</h2>
-                <span class="badge badge-live">Listening</span>
+                <span class="badge badge-live">● Listening</span>
               </div>
               <div class="feed-list">
                 ${logs.length === 0 ? `<div class="text-sm text-muted">No MCP calls yet.</div>` : logs.map((l) => `
@@ -288,20 +371,19 @@ async function renderDashboard() {
               </div>
             </div>
 
-            <div class="card">
+            <div class="card tilt-card" data-tilt-max="4">
               <h2 class="card-title mb-12">Why Not Just Claude?</h2>
-              <div class="text-sm text-muted" style="display:flex;flex-direction:column;gap:8px">
-                <div>1. <strong>Persistent URLs:</strong> Keeps serving 50 employees after the chat ends.</div>
-                <div>2. <strong>Server-Side Answer Keys:</strong> Learners can't inspect or spoof scores.</div>
-                <div>3. <strong>SHA-256 Audit Receipts:</strong> Tamper-evident pass certificates at <code>/verify/:id</code>.</div>
-                <div>4. <strong>Zero AI Margin Tax:</strong> \$0 API cost per employee attempt.</div>
+              <div class="text-sm text-muted" style="display:flex;flex-direction:column;gap:9px">
+                <div>1. <strong style="color:#fff">Persistent URLs:</strong> Keeps serving 50 employees after the chat ends.</div>
+                <div>2. <strong style="color:#fff">Hidden Answer Keys:</strong> Learners cannot inspect or spoof scores.</div>
+                <div>3. <strong style="color:#fff">SHA-256 Receipts:</strong> Tamper-evident certificates at <code>/verify/:id</code>.</div>
+                <div>4. <strong style="color:#fff">Zero AI Tax:</strong> $0 API spend per employee attempt.</div>
               </div>
             </div>
           </div>
         </div>
       `;
 
-      bindNavLinks(mainEl);
       mainEl.querySelector('#copy-mcp-btn')?.addEventListener('click', () => {
         copyText(overview.mcpUrl, 'MCP endpoint URL copied!');
       });
@@ -310,6 +392,7 @@ async function renderDashboard() {
           copyText(btn.getAttribute('data-copy'), 'Shareable quiz link copied!');
         });
       });
+      bind3DTilt(mainEl);
     } catch (err) {
       if (!isBackground) {
         mainEl.innerHTML = `<div class="error-box">Failed to load dashboard: ${esc(err.message)}</div>`;
@@ -339,13 +422,7 @@ async function renderEditor(id) {
       policySummary: '',
       acknowledgementText: 'I have read and understood this policy and agree to follow all requirements.',
       questions: [
-        {
-          id: 'Q-NEW-1',
-          prompt: '',
-          options: ['', '', '', ''],
-          correctIndex: 0,
-          explanation: '',
-        },
+        { id: 'Q-NEW-1', prompt: '', options: ['', '', '', ''], correctIndex: 0, explanation: '' },
       ],
       attempts: [],
       stats: { questionStats: [] },
@@ -354,7 +431,7 @@ async function renderEditor(id) {
     return;
   }
 
-  mainEl.innerHTML = `<div class="loading-state">Loading assessment…</div>`;
+  mainEl.innerHTML = `<div class="loading-state">Loading assessment editor…</div>`;
   try {
     const data = await api(`/api/assessments/${encodeURIComponent(id)}`);
     editorDraft = structuredClone(data.assessment);
@@ -364,7 +441,6 @@ async function renderEditor(id) {
       <div class="error-box">${esc(err.message)}</div>
       <a href="/" class="btn btn-secondary" data-nav="/">← Back to Dashboard</a>
     `;
-    bindNavLinks(mainEl);
   }
 }
 
@@ -386,9 +462,7 @@ function syncDraftFromDom() {
     q.prompt = card.querySelector('.q-prompt')?.value ?? q.prompt;
     q.explanation = card.querySelector('.q-explanation')?.value ?? q.explanation;
     const opts = [];
-    card.querySelectorAll('.q-opt-input').forEach((inp) => {
-      opts.push(inp.value);
-    });
+    card.querySelectorAll('.q-opt-input').forEach((inp) => opts.push(inp.value));
     q.options = opts;
     const checked = card.querySelector(`input[name="correct-${qIdx}"]:checked`);
     if (checked) q.correctIndex = Number(checked.value);
@@ -403,18 +477,18 @@ function paintEditor(isNew) {
     <div class="page-header">
       <div>
         <div class="flex-row mb-12">
-          <a href="/" class="btn btn-ghost btn-sm" data-nav="/">← Back</a>
+          <a href="/" class="btn btn-secondary btn-sm" data-nav="/">← Dashboard</a>
           ${!isNew ? statusBadge(a.status) : ''}
           ${!isNew ? `<span class="badge badge-mono">v${a.version} · ${esc(a.policyVersionHash)}</span>` : ''}
           ${!isNew ? originBadge(a.updatedBy) : ''}
         </div>
         <h1 class="page-title">${isNew ? 'Create Policy Assessment' : esc(a.title)}</h1>
-        <p class="page-subtitle">${isNew ? 'Create a quiz manually, or connect Claude via MCP to generate one from any doc.' : 'Edit any wording, pass threshold, or answer key Claude produced. Saving updates the live quiz immediately.'}</p>
+        <p class="page-subtitle">${isNew ? 'Draft a quiz manually or let Claude generate it via MCP.' : 'Edit any question, answer key, or pass threshold. Saving automatically updates the live quiz &amp; bumps the SHA-256 version hash.'}</p>
       </div>
       <div class="flex-row">
         ${!isNew ? `<a href="/q/${esc(a.slug)}" class="btn btn-secondary btn-sm" data-nav="/q/${esc(a.slug)}">Open Live Quiz</a>` : ''}
         ${!isNew ? `<button class="btn btn-secondary btn-sm" id="ed-copy-link">Copy Link</button>` : ''}
-        <button class="btn btn-primary btn-sm" id="ed-save-top">${isNew ? 'Publish Assessment' : 'Save Changes'}</button>
+        <button class="btn btn-primary btn-sm" id="ed-save-top">${isNew ? 'Publish Quiz' : 'Save Changes'}</button>
       </div>
     </div>
 
@@ -460,8 +534,8 @@ function paintEditor(isNew) {
           </div>
 
           <div class="field">
-            <label for="ed-summary">Policy Summary (Shown to employees above the quiz)</label>
-            <textarea id="ed-summary" class="textarea" placeholder="Summarize the core rules clearly…">${esc(a.policySummary)}</textarea>
+            <label for="ed-summary">Policy Summary (Shown above the quiz)</label>
+            <textarea id="ed-summary" class="textarea" placeholder="Summarize key rules clearly…">${esc(a.policySummary)}</textarea>
           </div>
 
           <div class="field">
@@ -480,7 +554,7 @@ function paintEditor(isNew) {
             ${a.questions.map((q, qIdx) => `
               <div class="q-editor" data-qidx="${qIdx}">
                 <div class="q-editor-head">
-                  <strong>Question ${qIdx + 1}</strong>
+                  <strong style="color:#fff">Question ${qIdx + 1}</strong>
                   <div class="flex-row">
                     <button class="btn btn-ghost btn-sm" data-move-up="${qIdx}" ${qIdx === 0 ? 'disabled' : ''}>↑</button>
                     <button class="btn btn-ghost btn-sm" data-move-down="${qIdx}" ${qIdx === a.questions.length - 1 ? 'disabled' : ''}>↓</button>
@@ -514,7 +588,7 @@ function paintEditor(isNew) {
           </div>
 
           <div class="flex-row mt-16">
-            <button class="btn btn-primary" id="ed-save-bottom">${isNew ? 'Publish Assessment' : 'Save Changes'}</button>
+            <button class="btn btn-primary" id="ed-save-bottom">${isNew ? 'Publish Quiz' : 'Save Changes'}</button>
             <span class="spacer"></span>
             ${!isNew ? `<button class="btn btn-danger btn-sm" id="ed-delete">Delete Assessment</button>` : ''}
           </div>
@@ -523,27 +597,27 @@ function paintEditor(isNew) {
 
       <div>
         ${!isNew ? `
-          <div class="card">
+          <div class="card tilt-card" data-tilt-max="4">
             <div class="card-header">
-              <h2 class="card-title">Live Performance</h2>
+              <h2 class="card-title">Live Analytics</h2>
               <a href="/api/export/csv?assessment=${encodeURIComponent(a.id)}" class="btn btn-secondary btn-sm">CSV</a>
             </div>
             <div class="grid-2 mb-12">
-              <div style="background:var(--surface-subtle);padding:12px;border-radius:8px">
+              <div style="background:rgba(5,8,20,0.55);padding:12px;border-radius:10px;border:1px solid var(--border)">
                 <div class="kpi-label">Pass Rate</div>
-                <div style="font-size:22px;font-weight:700;color:var(--emerald)">${a.stats.attemptCount ? `${a.stats.passRate}%` : '—'}</div>
+                <div style="font-size:24px;font-weight:800;color:var(--emerald)">${a.stats.attemptCount ? `${a.stats.passRate}%` : '—'}</div>
               </div>
-              <div style="background:var(--surface-subtle);padding:12px;border-radius:8px">
+              <div style="background:rgba(5,8,20,0.55);padding:12px;border-radius:10px;border:1px solid var(--border)">
                 <div class="kpi-label">Attempts</div>
-                <div style="font-size:22px;font-weight:700">${a.stats.attemptCount}</div>
+                <div style="font-size:24px;font-weight:800;color:#fff">${a.stats.attemptCount}</div>
               </div>
             </div>
-            <div class="text-sm" style="font-weight:600;margin-bottom:8px">Question Miss Rates</div>
+            <div class="text-sm" style="font-weight:700;margin-bottom:10px;color:#fff">Question Miss Rates</div>
             ${(a.stats.questionStats || []).map((qs, idx) => `
               <div style="margin-bottom:10px">
-                <div style="display:flex;justify-content:space-between;font-size:12px;margin-bottom:3px">
-                  <span>Q${idx + 1}: ${esc(qs.prompt.slice(0, 38))}${qs.prompt.length > 38 ? '…' : ''}</span>
-                  <strong>${qs.missRate}% miss</strong>
+                <div style="display:flex;justify-content:space-between;font-size:12px;margin-bottom:4px;color:var(--ink-secondary)">
+                  <span>Q${idx + 1}: ${esc(qs.prompt.slice(0, 34))}${qs.prompt.length > 34 ? '…' : ''}</span>
+                  <strong style="color:#fff">${qs.missRate}%</strong>
                 </div>
                 <div class="progress-bar">
                   <div class="progress-fill ${qs.missRate >= 40 ? 'low' : qs.missRate >= 20 ? 'warn' : ''}" style="width:${qs.missRate}%"></div>
@@ -553,30 +627,20 @@ function paintEditor(isNew) {
           </div>
 
           <div class="card">
-            <h2 class="card-title mb-12">Recent Sign-Offs (${(a.attempts || []).length})</h2>
+            <h2 class="card-title mb-12">Sign-Off Log (${(a.attempts || []).length})</h2>
             ${(a.attempts || []).length === 0 ? `<div class="text-sm text-muted">No attempts yet. Share the live quiz link!</div>` : `
               <div class="table-wrap">
                 <table>
-                  <thead>
-                    <tr>
-                      <th>Employee</th>
-                      <th>Score</th>
-                      <th>Receipt</th>
-                    </tr>
-                  </thead>
+                  <thead><tr><th>Employee</th><th>Score</th><th>Receipt</th></tr></thead>
                   <tbody>
-                    ${a.attempts.slice(0, 10).map((att) => `
+                    ${a.attempts.slice(0, 12).map((att) => `
                       <tr>
                         <td>
-                          <div style="font-weight:600">${esc(att.employeeName)}</div>
+                          <div style="font-weight:600;color:#fff">${esc(att.employeeName)}</div>
                           <div class="text-sm text-muted">${fmtRelative(att.issuedAt)}</div>
                         </td>
-                        <td>
-                          <span class="badge ${att.passed ? 'badge-live' : 'badge-fail'}">${att.scorePercent}% ${att.passed ? 'PASS' : 'FAIL'}</span>
-                        </td>
-                        <td>
-                          <a href="/verify/${esc(att.receiptId)}" class="mono text-sm" data-nav="/verify/${esc(att.receiptId)}">${esc(att.receiptId)}</a>
-                        </td>
+                        <td><span class="badge ${att.passed ? 'badge-live' : 'badge-fail'}">${att.scorePercent}%</span></td>
+                        <td><a href="/verify/${esc(att.receiptId)}" class="mono text-sm" data-nav="/verify/${esc(att.receiptId)}">${esc(att.receiptId)}</a></td>
                       </tr>
                     `).join('')}
                   </tbody>
@@ -585,9 +649,9 @@ function paintEditor(isNew) {
             `}
           </div>
         ` : `
-          <div class="card">
+          <div class="card tilt-card" data-tilt-max="4">
             <h2 class="card-title mb-12">Tip: Use Claude MCP</h2>
-            <p class="text-sm text-muted">Instead of typing questions manually, connect Claude to your PolicyPass MCP endpoint and paste any policy PDF, email, or photo. Claude drafts and publishes the quiz straight into this editor.</p>
+            <p class="text-sm text-muted">Instead of typing manually, connect Claude to PolicyPass MCP and paste any policy PDF, email, or photo. Claude generates and publishes it straight here.</p>
             <a href="/connect" class="btn btn-secondary btn-sm" style="width:100%" data-nav="/connect">Open MCP Setup</a>
           </div>
         `}
@@ -595,68 +659,48 @@ function paintEditor(isNew) {
     </div>
   `;
 
-  bindNavLinks(mainEl);
+  bind3DTilt(mainEl);
 
-  mainEl.querySelector('#ed-copy-link')?.addEventListener('click', () => {
-    copyText(shareUrl, 'Shareable quiz link copied!');
-  });
-
+  mainEl.querySelector('#ed-copy-link')?.addEventListener('click', () => copyText(shareUrl, 'Quiz link copied!'));
   mainEl.querySelector('#add-q-btn')?.addEventListener('click', () => {
     syncDraftFromDom();
-    editorDraft.questions.push({
-      id: `Q-${Date.now()}`,
-      prompt: '',
-      options: ['', '', '', ''],
-      correctIndex: 0,
-      explanation: '',
-    });
+    editorDraft.questions.push({ id: `Q-${Date.now()}`, prompt: '', options: ['', '', '', ''], correctIndex: 0, explanation: '' });
     paintEditor(isNew);
   });
-
   mainEl.querySelectorAll('[data-del-q]').forEach((btn) => {
     btn.addEventListener('click', () => {
       syncDraftFromDom();
-      const idx = Number(btn.getAttribute('data-del-q'));
-      editorDraft.questions.splice(idx, 1);
+      editorDraft.questions.splice(Number(btn.getAttribute('data-del-q')), 1);
       paintEditor(isNew);
     });
   });
-
   mainEl.querySelectorAll('[data-move-up]').forEach((btn) => {
     btn.addEventListener('click', () => {
       syncDraftFromDom();
       const idx = Number(btn.getAttribute('data-move-up'));
       if (idx > 0) {
-        const tmp = editorDraft.questions[idx - 1];
-        editorDraft.questions[idx - 1] = editorDraft.questions[idx];
-        editorDraft.questions[idx] = tmp;
+        [editorDraft.questions[idx - 1], editorDraft.questions[idx]] = [editorDraft.questions[idx], editorDraft.questions[idx - 1]];
         paintEditor(isNew);
       }
     });
   });
-
   mainEl.querySelectorAll('[data-move-down]').forEach((btn) => {
     btn.addEventListener('click', () => {
       syncDraftFromDom();
       const idx = Number(btn.getAttribute('data-move-down'));
       if (idx < editorDraft.questions.length - 1) {
-        const tmp = editorDraft.questions[idx + 1];
-        editorDraft.questions[idx + 1] = editorDraft.questions[idx];
-        editorDraft.questions[idx] = tmp;
+        [editorDraft.questions[idx], editorDraft.questions[idx + 1]] = [editorDraft.questions[idx + 1], editorDraft.questions[idx]];
         paintEditor(isNew);
       }
     });
   });
-
   mainEl.querySelectorAll('[data-add-opt]').forEach((btn) => {
     btn.addEventListener('click', () => {
       syncDraftFromDom();
-      const qIdx = Number(btn.getAttribute('data-add-opt'));
-      editorDraft.questions[qIdx].options.push('');
+      editorDraft.questions[Number(btn.getAttribute('data-add-opt'))].options.push('');
       paintEditor(isNew);
     });
   });
-
   mainEl.querySelectorAll('[data-del-opt]').forEach((btn) => {
     btn.addEventListener('click', () => {
       syncDraftFromDom();
@@ -670,10 +714,7 @@ function paintEditor(isNew) {
 
   const handleSave = async () => {
     syncDraftFromDom();
-    if (!editorDraft.title.trim()) {
-      showToast('Please enter an assessment title.', 'error');
-      return;
-    }
+    if (!editorDraft.title.trim()) return showToast('Please enter an assessment title.', 'error');
     const payload = {
       title: editorDraft.title,
       department: editorDraft.department,
@@ -697,12 +738,9 @@ function paintEditor(isNew) {
         showToast('Assessment published!', 'success');
         navigate(`/edit/${res.assessment.id}`);
       } else {
-        const res = await api(`/api/assessments/${encodeURIComponent(editorDraft.id)}`, {
-          method: 'PUT',
-          body: JSON.stringify(payload),
-        });
+        const res = await api(`/api/assessments/${encodeURIComponent(editorDraft.id)}`, { method: 'PUT', body: JSON.stringify(payload) });
         editorDraft = structuredClone(res.assessment);
-        showToast(`Saved! Policy version v${editorDraft.version} updated.`, 'success');
+        showToast(`Saved! Updated to v${editorDraft.version}.`, 'success');
         paintEditor(false);
       }
     } catch (err) {
@@ -712,7 +750,6 @@ function paintEditor(isNew) {
 
   mainEl.querySelector('#ed-save-top')?.addEventListener('click', handleSave);
   mainEl.querySelector('#ed-save-bottom')?.addEventListener('click', handleSave);
-
   mainEl.querySelector('#ed-delete')?.addEventListener('click', async () => {
     if (!window.confirm(`Permanently delete "${editorDraft.title}" and all its sign-off logs?`)) return;
     try {
@@ -749,7 +786,7 @@ async function renderQuiz(slug) {
             </div>
             <h1 class="page-title">${esc(a.title)}</h1>
             <div class="policy-box">
-              <strong>Policy Summary:</strong><br/>
+              <strong style="color:#fff">Policy Summary:</strong><br/>
               ${esc(a.policySummary)}
             </div>
 
@@ -790,10 +827,10 @@ async function renderQuiz(slug) {
             </label>
 
             <button class="btn btn-primary btn-lg" id="qz-submit" style="width:100%">
-              Submit &amp; Generate Verification Receipt
+              Submit &amp; Mint SHA-256 Certificate
             </button>
-            <p class="text-sm text-muted" style="text-align:center;margin-top:10px">
-              Graded deterministically on PolicyPass servers with SHA-256 timestamped proof · Zero AI inside.
+            <p class="text-sm text-muted" style="text-align:center;margin-top:12px">
+              Graded deterministically on PolicyPass servers with timestamped cryptographic proof · Zero AI inside.
             </p>
           </div>
         </div>
@@ -817,10 +854,6 @@ async function renderQuiz(slug) {
         const acknowledged = mainEl.querySelector('#qz-ack').checked;
         const errBox = mainEl.querySelector('#quiz-error');
 
-        const answerArr = a.questions.map((_, idx) =>
-          answers[idx] !== undefined ? answers[idx] : -1
-        );
-
         try {
           const res = await api(`/api/public/assessments/${encodeURIComponent(slug)}/submit`, {
             method: 'POST',
@@ -828,11 +861,11 @@ async function renderQuiz(slug) {
               employeeName,
               employeeEmail,
               department,
-              answers: answerArr,
+              answers: a.questions.map((_, idx) => (answers[idx] !== undefined ? answers[idx] : -1)),
               acknowledged,
             }),
           });
-          paintResult(res.attempt, a);
+          paintResult(res.attempt);
         } catch (err) {
           errBox.innerHTML = `<div class="error-box">${esc(err.message)}</div>`;
           errBox.scrollIntoView({ behavior: 'smooth', block: 'center' });
@@ -845,19 +878,19 @@ async function renderQuiz(slug) {
       mainEl.innerHTML = `
         <div class="container-narrow">
           ${attempt.passed ? `
-            <div class="certificate">
-              <div class="cert-badge">✓ Verified Compliance Sign-Off</div>
+            <div class="certificate tilt-card" data-tilt-max="5">
+              <div class="cert-badge">✓ Verified Compliance Certificate</div>
               <div class="cert-name">${esc(attempt.employeeName)}</div>
               <p style="margin:0;color:var(--ink-secondary);font-size:15px">
-                passed <strong>${esc(attempt.assessmentTitle)}</strong> with a deterministic score of
+                passed <strong style="color:#fff">${esc(attempt.assessmentTitle)}</strong> with a deterministic score of
                 <strong style="color:var(--emerald)">${attempt.scorePercent}%</strong> (${attempt.correctCount}/${attempt.totalQuestions} correct).
               </p>
 
               <div class="cert-meta-grid">
-                <div><div class="kpi-label">Work Email</div><div>${esc(attempt.employeeEmail)}</div></div>
-                <div><div class="kpi-label">Department</div><div>${esc(attempt.department)}</div></div>
-                <div><div class="kpi-label">Receipt ID</div><div class="mono"><strong>${esc(attempt.receiptId)}</strong></div></div>
-                <div><div class="kpi-label">Issued At</div><div class="mono">${fmtUtc(attempt.issuedAt)}</div></div>
+                <div><div class="kpi-label">Work Email</div><div style="color:#fff">${esc(attempt.employeeEmail)}</div></div>
+                <div><div class="kpi-label">Department</div><div style="color:#fff">${esc(attempt.department)}</div></div>
+                <div><div class="kpi-label">Receipt ID</div><div class="mono" style="color:var(--cyan)"><strong>${esc(attempt.receiptId)}</strong></div></div>
+                <div><div class="kpi-label">Issued At</div><div class="mono" style="color:#fff">${fmtUtc(attempt.issuedAt)}</div></div>
               </div>
 
               <div class="cert-hash">
@@ -876,7 +909,7 @@ async function renderQuiz(slug) {
             <div class="card" style="border-color:var(--rose-border);background:var(--rose-soft)">
               <span class="badge badge-fail mb-12">Did Not Pass</span>
               <h1 class="page-title">${attempt.scorePercent}% (${attempt.correctCount}/${attempt.totalQuestions})</h1>
-              <p style="margin:6px 0 14px;color:var(--ink-secondary)">Required passing score is <strong>${attempt.passingScore}%</strong>. Review the policy explanations below and retake the quiz.</p>
+              <p style="margin:6px 0 14px;color:var(--ink-secondary)">Required passing score is <strong style="color:#fff">${attempt.passingScore}%</strong>. Review the explanations below and try again.</p>
               <button class="btn btn-primary" id="retake-btn">Retake Quiz</button>
             </div>
           `}
@@ -886,12 +919,12 @@ async function renderQuiz(slug) {
             ${attempt.breakdown.map((b, idx) => `
               <div class="quiz-question">
                 <div class="flex-row mb-12">
-                  <strong>Q${idx + 1}. ${esc(b.prompt)}</strong>
+                  <strong style="color:#fff">Q${idx + 1}. ${esc(b.prompt)}</strong>
                   <span class="spacer"></span>
                   <span class="badge ${b.isCorrect ? 'badge-live' : 'badge-fail'}">${b.isCorrect ? 'Correct' : 'Missed'}</span>
                 </div>
                 <div class="text-sm">
-                  <div>Your answer: <strong>${b.selectedIndex >= 0 ? esc(b.options[b.selectedIndex]) : 'No answer'}</strong></div>
+                  <div>Your answer: <strong style="color:#fff">${b.selectedIndex >= 0 ? esc(b.options[b.selectedIndex]) : 'No answer'}</strong></div>
                   ${!b.isCorrect ? `<div style="color:var(--emerald)">Correct answer: <strong>${esc(b.options[b.correctIndex])}</strong></div>` : ''}
                   ${b.explanation ? `<div class="text-muted mt-12">💡 ${esc(b.explanation)}</div>` : ''}
                 </div>
@@ -900,10 +933,8 @@ async function renderQuiz(slug) {
           </div>
         </div>
       `;
-      bindNavLinks(mainEl);
-      mainEl.querySelector('#copy-verify-btn')?.addEventListener('click', () => {
-        copyText(verifyUrl, 'Public verification URL copied!');
-      });
+      bind3DTilt(mainEl);
+      mainEl.querySelector('#copy-verify-btn')?.addEventListener('click', () => copyText(verifyUrl, 'Verify URL copied!'));
       mainEl.querySelector('#retake-btn')?.addEventListener('click', paintQuiz);
       window.scrollTo({ top: 0, behavior: 'smooth' });
     };
@@ -916,11 +947,10 @@ async function renderQuiz(slug) {
         <a href="/" class="btn btn-secondary" data-nav="/">← Back to Dashboard</a>
       </div>
     `;
-    bindNavLinks(mainEl);
   }
 }
 
-// ==================== VIEW 4: PUBLIC RECEIPT VERIFICATION ====================
+// ==================== VIEW 4: 3D HOLOGRAPHIC RECEIPT VERIFICATION ====================
 async function renderVerify(receiptId) {
   stopPolling();
   renderTopbar('', true);
@@ -932,7 +962,7 @@ async function renderVerify(receiptId) {
 
     mainEl.innerHTML = `
       <div class="container-narrow">
-        <div class="certificate">
+        <div class="certificate tilt-card" data-tilt-max="6">
           <div class="flex-row">
             <span class="cert-badge">${r.integrityValid ? '✓ Cryptographically Verified' : '⚠ Hash Mismatch'}</span>
             <span class="badge ${r.passed ? 'badge-live' : 'badge-fail'}">${r.passed ? 'PASSED' : 'FAILED'} · ${r.scorePercent}%</span>
@@ -941,16 +971,16 @@ async function renderVerify(receiptId) {
 
           <div class="cert-name">${esc(r.employeeName)}</div>
           <p style="margin:0;color:var(--ink-secondary);font-size:15px">
-            ${esc(r.orgName)} — <strong>${esc(r.assessmentTitle)}</strong>
+            ${esc(r.orgName)} — <strong style="color:#fff">${esc(r.assessmentTitle)}</strong>
           </p>
 
           <div class="cert-meta-grid">
-            <div><div class="kpi-label">Receipt ID</div><div class="mono"><strong>${esc(r.receiptId)}</strong></div></div>
-            <div><div class="kpi-label">Issued At</div><div class="mono">${fmtUtc(r.issuedAt)}</div></div>
-            <div><div class="kpi-label">Work Email</div><div>${esc(r.employeeEmail)}</div></div>
-            <div><div class="kpi-label">Department</div><div>${esc(r.department)}</div></div>
-            <div><div class="kpi-label">Deterministic Score</div><div>${r.correctCount}/${r.totalQuestions} (${r.scorePercent}% · pass ≥ ${r.passingScore}%)</div></div>
-            <div><div class="kpi-label">Policy Version Hash</div><div class="mono">${esc(r.policyVersionHash)}</div></div>
+            <div><div class="kpi-label">Receipt ID</div><div class="mono" style="color:var(--cyan)"><strong>${esc(r.receiptId)}</strong></div></div>
+            <div><div class="kpi-label">Issued At</div><div class="mono" style="color:#fff">${fmtUtc(r.issuedAt)}</div></div>
+            <div><div class="kpi-label">Work Email</div><div style="color:#fff">${esc(r.employeeEmail)}</div></div>
+            <div><div class="kpi-label">Department</div><div style="color:#fff">${esc(r.department)}</div></div>
+            <div><div class="kpi-label">Deterministic Score</div><div style="color:#fff">${r.correctCount}/${r.totalQuestions} (${r.scorePercent}% · pass ≥ ${r.passingScore}%)</div></div>
+            <div><div class="kpi-label">Policy Version Hash</div><div class="mono" style="color:var(--cyan)">${esc(r.policyVersionHash)}</div></div>
           </div>
 
           <div class="cert-hash">
@@ -960,12 +990,12 @@ async function renderVerify(receiptId) {
 
           <div class="flex-row mt-16 no-print">
             <button class="btn btn-primary" onclick="window.print()">Print / Save PDF</button>
-            <a href="/" class="btn btn-secondary" data-nav="/">Back to Dashboard</a>
+            <a href="/" class="btn btn-secondary" data-nav="/">← Back to Dashboard</a>
           </div>
         </div>
       </div>
     `;
-    bindNavLinks(mainEl);
+    bind3DTilt(mainEl);
   } catch (err) {
     mainEl.innerHTML = `
       <div class="container-narrow">
@@ -973,7 +1003,6 @@ async function renderVerify(receiptId) {
         <a href="/" class="btn btn-secondary" data-nav="/">← Back to Dashboard</a>
       </div>
     `;
-    bindNavLinks(mainEl);
   }
 }
 
@@ -985,14 +1014,7 @@ async function renderConnect() {
   const overview = cachedOverview || (await api('/api/overview'));
   const mcpUrl = overview.mcpUrl;
   const desktopJson = JSON.stringify(
-    {
-      mcpServers: {
-        policypass: {
-          command: 'npx',
-          args: ['-y', 'mcp-remote', mcpUrl],
-        },
-      },
-    },
+    { mcpServers: { policypass: { command: 'npx', args: ['-y', 'mcp-remote', mcpUrl] } } },
     null,
     2
   );
@@ -1005,23 +1027,23 @@ async function renderConnect() {
       <div class="page-header">
         <div>
           <h1 class="page-title">Connect PolicyPass to Claude (MCP)</h1>
-          <p class="page-subtitle">Real stateless Streamable HTTP MCP server. Zero AI keys inside PolicyPass — your customer's Claude plan does all the thinking.</p>
+          <p class="page-subtitle">Real stateless Streamable HTTP MCP endpoint. Zero AI keys inside PolicyPass — your customer's Claude plan does all the thinking.</p>
         </div>
       </div>
 
-      <div class="card">
+      <div class="card tilt-card" data-tilt-max="3">
         <h2 class="card-title">1. Your Live MCP Endpoint URL</h2>
         <div class="flex-row mt-12">
-          <code class="mcp-url-pill" style="background:#0f172a;color:#e0e7ff;flex:1">${esc(mcpUrl)}</code>
+          <code class="mcp-url-pill" style="flex:1">${esc(mcpUrl)}</code>
           <button class="btn btn-primary btn-sm" id="btn-copy-mcp">Copy URL</button>
         </div>
       </div>
 
-      <div class="card">
-        <h2 class="card-title">2. Connect in Claude.ai (Recommended — 30 Seconds)</h2>
-        <ol class="text-sm" style="color:var(--ink-secondary);padding-left:18px;line-height:1.8">
-          <li>Open <strong>claude.ai</strong> → <strong>Settings</strong> → <strong>Connectors</strong> (or Integrations).</li>
-          <li>Click <strong>Add custom connector</strong>.</li>
+      <div class="card tilt-card" data-tilt-max="3">
+        <h2 class="card-title">2. Connect in Claude.ai (30 Seconds)</h2>
+        <ol class="text-sm" style="color:var(--ink-secondary);padding-left:18px;line-height:1.9">
+          <li>Open <strong style="color:#fff">claude.ai</strong> → <strong style="color:#fff">Settings</strong> → <strong style="color:#fff">Connectors</strong>.</li>
+          <li>Click <strong style="color:#fff">Add custom connector</strong>.</li>
           <li>Name it <code>PolicyPass</code> and paste the MCP URL above.</li>
           <li>No OAuth setup or API key needed for this demo workspace.</li>
         </ol>
@@ -1032,7 +1054,7 @@ async function renderConnect() {
           <h2 class="card-title">3. Or Connect in Claude Desktop</h2>
           <button class="btn btn-secondary btn-sm" id="btn-copy-json">Copy JSON</button>
         </div>
-        <p class="text-sm text-muted">Paste this into your <code>claude_desktop_config.json</code> and restart Claude Desktop:</p>
+        <p class="text-sm text-muted">Paste into <code>claude_desktop_config.json</code> and restart Claude Desktop:</p>
         <pre class="code-block">${esc(desktopJson)}</pre>
       </div>
 
@@ -1040,7 +1062,7 @@ async function renderConnect() {
         <h2 class="card-title mb-12">4. Try These Prompts in Claude</h2>
         <div class="prompt-card">
           <div class="flex-row mb-12">
-            <strong>Prompt A — Create a Live Quiz from Policy Text (or a Photo/PDF)</strong>
+            <strong style="color:#fff">Prompt A — Create a Live Quiz from Policy Text (or a Photo/PDF)</strong>
             <span class="spacer"></span>
             <button class="btn btn-secondary btn-sm" id="copy-p1">Copy</button>
           </div>
@@ -1048,7 +1070,7 @@ async function renderConnect() {
         </div>
         <div class="prompt-card">
           <div class="flex-row mb-12">
-            <strong>Prompt B — Two-Way Compliance Audit Check</strong>
+            <strong style="color:#fff">Prompt B — Two-Way Compliance Audit Check</strong>
             <span class="spacer"></span>
             <button class="btn btn-secondary btn-sm" id="copy-p2">Copy</button>
           </div>
@@ -1060,16 +1082,14 @@ async function renderConnect() {
         <h2 class="card-title mb-12">Exposed MCP Tools (6 Real Actions)</h2>
         <div class="table-wrap">
           <table>
-            <thead>
-              <tr><th>Tool Name</th><th>What Claude Can Do</th></tr>
-            </thead>
+            <thead><tr><th>Tool Name</th><th>What Claude Can Do</th></tr></thead>
             <tbody>
-              <tr><td class="mono">create_assessment</td><td>Turn any pasted policy/SOP/photo into a live quiz &amp; sign-off URL</td></tr>
-              <tr><td class="mono">list_assessments</td><td>See all policies, live pass rates, due dates, and links</td></tr>
-              <tr><td class="mono">get_assessment</td><td>Inspect full questions, answer keys, version hash, and attempts</td></tr>
-              <tr><td class="mono">update_assessment</td><td>Edit wording, pass mark, status, due date, or questions (bumps hash)</td></tr>
-              <tr><td class="mono">get_compliance_report</td><td>Pull hardest questions, passed learners, and failed learners</td></tr>
-              <tr><td class="mono">delete_assessment</td><td>Remove an assessment and its attempt history</td></tr>
+              <tr><td class="mono" style="color:var(--cyan)">create_assessment</td><td>Turn any pasted policy/SOP/photo into a live quiz &amp; sign-off URL</td></tr>
+              <tr><td class="mono" style="color:var(--cyan)">list_assessments</td><td>See all policies, live pass rates, due dates, and links</td></tr>
+              <tr><td class="mono" style="color:var(--cyan)">get_assessment</td><td>Inspect full questions, answer keys, version hash, and attempts</td></tr>
+              <tr><td class="mono" style="color:var(--cyan)">update_assessment</td><td>Edit wording, pass mark, status, due date, or questions (bumps hash)</td></tr>
+              <tr><td class="mono" style="color:var(--cyan)">get_compliance_report</td><td>Pull hardest questions, passed learners, and failed learners</td></tr>
+              <tr><td class="mono" style="color:var(--cyan)">delete_assessment</td><td>Remove an assessment and its attempt history</td></tr>
             </tbody>
           </table>
         </div>
@@ -1088,6 +1108,7 @@ async function renderConnect() {
     </div>
   `;
 
+  bind3DTilt(mainEl);
   mainEl.querySelector('#btn-copy-mcp').addEventListener('click', () => copyText(mcpUrl, 'MCP URL copied!'));
   mainEl.querySelector('#btn-copy-json').addEventListener('click', () => copyText(desktopJson, 'Claude Desktop config copied!'));
   mainEl.querySelector('#copy-p1').addEventListener('click', () => copyText(samplePrompt1, 'Prompt copied!'));

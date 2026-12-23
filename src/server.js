@@ -11,6 +11,7 @@ import {
   getMcpLogs,
   getPublicAssessment,
   getReceipt,
+  getRecentAttempts,
   getWorkspaceOverview,
   initStore,
   listAssessments,
@@ -78,6 +79,7 @@ app.get('/api/overview', (req, res) => {
   const baseUrl = resolveBaseUrl(req);
   res.json({
     ...getWorkspaceOverview(),
+    recentAttempts: getRecentAttempts(6),
     baseUrl,
     mcpUrl: `${baseUrl}/mcp`,
     aiInsideApp: false,
@@ -184,18 +186,20 @@ app.post('/api/reset-demo', (_req, res) => {
 });
 
 // ==================== STATIC FRONTEND & CLEAN ROUTES ====================
+const sendSpa = (_req, res) => {
+  res.sendFile('index.html', { root: PUBLIC_DIR });
+};
+
 app.use(express.static(PUBLIC_DIR));
 
-app.get(['/', '/connect', '/q/:slug', '/verify/:receiptId', '/edit/:id'], (_req, res) => {
-  res.sendFile(path.join(PUBLIC_DIR, 'index.html'));
-});
+app.get(['/', '/connect', '/q/:slug', '/verify/:receiptId', '/edit/:id'], sendSpa);
 
 // Express 5 catch-all fallback for non-API routes
 app.use((req, res) => {
   if (req.path.startsWith('/api/')) {
     return res.status(404).json({ error: 'API route not found.' });
   }
-  res.sendFile(path.join(PUBLIC_DIR, 'index.html'));
+  sendSpa(req, res);
 });
 
 const PORT = Number(process.env.PORT || 3000);

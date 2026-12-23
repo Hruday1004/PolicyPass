@@ -749,6 +749,25 @@ export function getMcpLogs(limit = 30) {
   return s.mcpLogs.slice(0, limit);
 }
 
+export function getRecentAttempts(limit = 8) {
+  const s = getState();
+  return [...s.attempts]
+    .sort((a, b) => b.issuedAt.localeCompare(a.issuedAt))
+    .slice(0, limit)
+    .map((a) => ({
+      receiptId: a.receiptId,
+      assessmentId: a.assessmentId,
+      assessmentTitle: a.assessmentTitle,
+      employeeName: a.employeeName,
+      employeeEmail: a.employeeEmail,
+      department: a.department,
+      scorePercent: a.scorePercent,
+      passed: a.passed,
+      issuedAt: a.issuedAt,
+      policyVersionHash: a.policyVersionHash,
+    }));
+}
+
 export function exportAuditCsv(idOrSlug = null) {
   const s = getState();
   let rows = s.attempts;
