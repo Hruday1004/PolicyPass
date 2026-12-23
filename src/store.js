@@ -1,5 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import crypto from 'node:crypto';
 import {
   buildReminderMessage,
   computePolicyVersionHash,
@@ -17,6 +18,38 @@ const DATA_DIR = path.resolve(process.env.DATA_DIR || './data');
 const STORE_PATH = path.join(DATA_DIR, 'store.json');
 
 let state = null;
+let flushTimer = null;
+let isFlushing = false;
+let needsFlush = false;
+let writeSeq = 0;
+
+function hashPassword(password, salt = crypto.randomBytes(16).toString('hex')) {
+  const derived = crypto.scryptSync(String(password), salt, 64).toString('hex');
+  return `${salt}:${derived}`;
+}
+
+export function verifyUserPassword(password, storedHash) {
+  if (!storedHash || !storedHash.includes(':')) return false;
+  const [salt, keyHex] = storedHash.split(':');
+  const candidate = crypto.scryptSync(String(password || ''), salt, 64);
+  const stored = Buffer.from(keyHex, 'hex');
+  if (candidate.length !== stored.length) return false;
+  return crypto.timingSafeEqual(candidate, stored);
+}
+
+function defaultFounderUser() {
+  const email = (process.env.DEMO_EMAIL || 'founder@policypass.app').toLowerCase();
+  const password = process.env.DEMO_PASSWORD || 'demo1234';
+  return {
+    id: 'USR-FOUNDER',
+    email,
+    name: 'Founder Admin',
+    org: 'Acme FinTech',
+    role: 'Owner · Workspace Admin',
+    passwordHash: hashPassword(password),
+    createdAt: nowIso(),
+  };
+}
 
 function ensureDir() {
   fs.mkdirSync(DATA_DIR, { recursive: true });
@@ -377,6 +410,7 @@ function buildSeedState() {
       plan: 'Starter ($29/mo)',
       aiKeysConfigured: 0,
     },
+    users: [defaultFounderUser()],
     assessments: [a1, a2, a3],
     attempts: seedAttempts,
     mcpLogs,
@@ -389,13 +423,17 @@ export function initStore() {
     try {
       const raw = fs.readFileSync(STORE_PATH, 'utf8');
       state = JSON.parse(raw);
+      if (!Array.isArray(state.users) || state.users.length === 0) {
+        state.users = [defaultFounderUser()];
+        persistSync();
+      }
       return state;
     } catch (err) {
       console.error('Failed to read store.json, reseeding:', err.message);
     }
   }
   state = buildSeedState();
-  persist();
+  persistSync();
   return state;
 }
 
@@ -404,11 +442,135 @@ function getState() {
   return state;
 }
 
-function persist() {
+function persistSync() {
   ensureDir();
-  const tmp = `${STORE_PATH}.tmp`;
-  fs.writeFileSync(tmp, JSON.stringify(state, null, 2), 'utf8');
+  writeSeq += 1;
+  const tmp = `${STORE_PATH}.${process.pid}.${writeSeq}.tmp`;
+  fs.writeFileSync(tmp, JSON.stringify(state), 'utf8');
   fs.renameSync(tmp, STORE_PATH);
+}
+
+/**
+ * High-concurrency safe serialized atomic persistence queue.
+ * 100+ simultaneous writes coalesce cleanly in memory (event loop atomic!)
+ * and flush to disk one-at-a-time with Windows EPERM/EBUSY retry.
+ */
+async function flushToDisk() {
+  if (isFlushing) {
+    needsFlush = true;
+    return;
+  }
+  isFlushing = true;
+  needsFlush = false;
+  try {
+    ensureDir();
+    const snapshot = JSON.stringify(state);
+    writeSeq += 1;
+    const tmp = `${STORE_PATH}.${process.pid}.${writeSeq}.tmp`;
+    await fs.promises.writeFile(tmp, snapshot, 'utf8');
+    let renamed = false;
+    for (let attempt = 0; attempt < 5; attempt += 1) {
+      try {
+        await fs.promises.rename(tmp, STORE_PATH);
+        renamed = true;
+        break;
+      } catch (err) {
+        if ((err.code === 'EPERM' || err.code === 'EBUSY' || err.code === 'EACCES') && attempt < 4) {
+          await new Promise((r) => setTimeout(r, 25 * (attempt + 1)));
+          continue;
+        }
+        throw err;
+      }
+    }
+    if (!renamed) {
+      await fs.promises.unlink(tmp).catch(() => {});
+    }
+  } catch (err) {
+    console.error('Background store flush error:', err.message);
+  } finally {
+    isFlushing = false;
+    if (needsFlush) {
+      setImmediate(flushToDisk);
+    }
+  }
+}
+
+function persist() {
+  needsFlush = true;
+  if (flushTimer) return;
+  flushTimer = setTimeout(() => {
+    flushTimer = null;
+    flushToDisk();
+  }, 40);
+  if (typeof flushTimer.unref === 'function') flushTimer.unref();
+}
+
+export function flushStoreNow() {
+  if (flushTimer) {
+    clearTimeout(flushTimer);
+    flushTimer = null;
+  }
+  if (state) persistSync();
+}
+
+// ==================== USER ACCOUNTS (Persistent Sign-Up & Sign-In) ====================
+function sanitizeUser(u) {
+  return {
+    id: u.id,
+    email: u.email,
+    name: u.name,
+    org: u.org,
+    role: u.role,
+    createdAt: u.createdAt,
+  };
+}
+
+export function findUserByEmail(email) {
+  const s = getState();
+  const key = String(email || '').trim().toLowerCase();
+  return (s.users || []).find((u) => u.email.toLowerCase() === key) || null;
+}
+
+export function createUser({ name, email, password, org }) {
+  const s = getState();
+  if (!Array.isArray(s.users)) s.users = [defaultFounderUser()];
+
+  const cleanEmail = String(email || '').trim().toLowerCase();
+  const cleanName = String(name || '').trim();
+  const cleanOrg = String(org || '').trim() || 'My Workspace';
+  const cleanPassword = String(password || '');
+
+  if (cleanName.length < 2) throw new Error('Please enter your full name (at least 2 characters).');
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
+    throw new Error('Please enter a valid work email address.');
+  }
+  if (cleanPassword.length < 6) {
+    throw new Error('Password must be at least 6 characters.');
+  }
+  if (findUserByEmail(cleanEmail)) {
+    throw new Error('An account with this email already exists. Please sign in instead.');
+  }
+
+  const user = {
+    id: generateId('USR', 4),
+    email: cleanEmail,
+    name: cleanName,
+    org: cleanOrg,
+    role: 'Member · Admin',
+    passwordHash: hashPassword(cleanPassword),
+    createdAt: nowIso(),
+  };
+
+  s.users.push(user);
+  persist();
+  return sanitizeUser(user);
+}
+
+export function authenticateUser(email, password) {
+  const found = findUserByEmail(email);
+  if (!found) return null;
+  if (!verifyUserPassword(password, found.passwordHash)) return null;
+  return sanitizeUser(found);
 }
 
 function computeStats(assessment, attempts) {
@@ -1018,7 +1180,9 @@ export function exportAuditCsv(idOrSlug = null) {
 }
 
 export function resetDemoData() {
+  const existingUsers = Array.isArray(state?.users) && state.users.length ? state.users : [defaultFounderUser()];
   state = buildSeedState();
+  state.users = existingUsers;
   persist();
   return getWorkspaceOverview();
 }

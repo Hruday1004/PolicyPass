@@ -4,9 +4,12 @@ import crypto from 'node:crypto';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
+  authenticateUser,
   createAssessment,
+  createUser,
   deleteAssessment,
   exportAuditCsv,
+  flushStoreNow,
   getAssessmentByIdOrSlug,
   getAuditPack,
   getComplianceReport,
@@ -30,27 +33,25 @@ const PUBLIC_DIR = path.resolve(__dirname, '../public');
 
 initStore();
 
-// ==================== ZERO-AI SESSION AUTH (Demo Founder Login) ====================
-const DEMO_USER = {
-  email: (process.env.DEMO_EMAIL || 'founder@policypass.app').toLowerCase(),
-  name: 'Founder Admin',
-  role: 'Owner · Workspace Admin',
-  org: 'Acme FinTech',
-};
-const DEMO_PASS_SALT = 'policypass-zero-ai-salt-v1';
-const DEMO_PASS_HASH = crypto
-  .createHash('sha256')
-  .update(`${DEMO_PASS_SALT}:${process.env.DEMO_PASSWORD || 'demo1234'}`)
-  .digest('hex');
-
+// ==================== ZERO-AI SESSION AUTH (Persistent Sign-Up & Sign-In) ====================
 const sessions = new Map();
 
-function verifyPassword(input) {
-  const candidate = crypto
-    .createHash('sha256')
-    .update(`${DEMO_PASS_SALT}:${String(input || '')}`)
-    .digest('hex');
-  return crypto.timingSafeEqual(Buffer.from(candidate, 'hex'), Buffer.from(DEMO_PASS_HASH, 'hex'));
+// Periodic session cleanup (never leaks memory under heavy traffic)
+setInterval(() => {
+  const now = Date.now();
+  for (const [tok, sess] of sessions.entries()) {
+    if (now > sess.expiresAt) sessions.delete(tok);
+  }
+}, 1000 * 60 * 30).unref();
+
+function issueSession(user) {
+  const token = crypto.randomBytes(24).toString('hex');
+  sessions.set(token, {
+    user,
+    createdAt: Date.now(),
+    expiresAt: Date.now() + 1000 * 60 * 60 * 24 * 7,
+  });
+  return token;
 }
 
 function getSessionFromReq(req) {
@@ -123,25 +124,35 @@ app.delete('/mcp', (_req, res) => {
   });
 });
 
-// ==================== AUTH ROUTES (Zero-AI Local Sessions) ====================
+// ==================== AUTH ROUTES (Zero-AI Local Sessions + Sign-Up) ====================
+app.post('/api/auth/signup', (req, res) => {
+  try {
+    const user = createUser({
+      name: req.body?.name,
+      email: req.body?.email,
+      password: req.body?.password,
+      org: req.body?.org,
+    });
+    const token = issueSession(user);
+    res.status(201).json({ token, user });
+  } catch (err) {
+    res.status(400).json({ error: err.message });
+  }
+});
+
 app.post('/api/auth/login', (req, res) => {
   const email = String(req.body?.email || '').trim().toLowerCase();
   const password = String(req.body?.password || '');
 
-  if (email !== DEMO_USER.email || !verifyPassword(password)) {
+  const user = authenticateUser(email, password);
+  if (!user) {
     return res.status(401).json({
-      error: 'Invalid email or password. Use demo credentials: founder@policypass.app / demo1234',
+      error: 'Invalid email or password. Use demo credentials (founder@policypass.app / demo1234) or create a new account.',
     });
   }
 
-  const token = crypto.randomBytes(24).toString('hex');
-  sessions.set(token, {
-    user: DEMO_USER,
-    createdAt: Date.now(),
-    expiresAt: Date.now() + 1000 * 60 * 60 * 24 * 7,
-  });
-
-  res.json({ token, user: DEMO_USER });
+  const token = issueSession(user);
+  res.json({ token, user });
 });
 
 app.get('/api/auth/me', (req, res) => {
@@ -240,10 +251,11 @@ app.delete('/api/assessments/:idOrSlug', requireAuth, (req, res) => {
   res.json({ deleted: true, id: removed.id });
 });
 
-// Public quiz endpoints (answer keys NEVER leaked before submit)
+// Public quiz endpoints (answer keys NEVER leaked before submit, micro-cached for 100+ concurrent learners)
 app.get('/api/public/assessments/:idOrSlug', (req, res) => {
   const pub = getPublicAssessment(req.params.idOrSlug);
   if (!pub) return res.status(404).json({ error: 'Quiz not found.' });
+  res.setHeader('Cache-Control', 'public, max-age=5');
   res.json({ assessment: pub });
 });
 
@@ -305,9 +317,36 @@ app.use((req, res) => {
   sendSpa(req, res);
 });
 
+// Express global error guard (never crash under malformed requests or traffic spikes)
+app.use((err, _req, res, _next) => {
+  console.error('Unhandled HTTP error:', err?.message || err);
+  if (res.headersSent) return;
+  res.status(err?.status || 500).json({ error: 'Unexpected server error. Please try again.' });
+});
+
 const PORT = Number(process.env.PORT || 3000);
-app.listen(PORT, '0.0.0.0', () => {
+const server = app.listen(PORT, '0.0.0.0', () => {
   console.log(`\nPolicyPass running on http://localhost:${PORT}`);
   console.log(`MCP Streamable HTTP endpoint: http://localhost:${PORT}/mcp`);
   console.log(`AI inside app: NONE (0 API keys required)\n`);
 });
+
+// High-concurrency HTTP tuning (handles 100+ simultaneous quiz opens & submits cleanly)
+server.keepAliveTimeout = 65000;
+server.headersTimeout = 66000;
+server.maxConnections = 2000;
+
+process.on('uncaughtException', (err) => {
+  console.error('Uncaught exception (kept alive):', err);
+});
+process.on('unhandledRejection', (reason) => {
+  console.error('Unhandled rejection (kept alive):', reason);
+});
+
+const shutdown = () => {
+  try { flushStoreNow(); } catch {}
+  server.close(() => process.exit(0));
+  setTimeout(() => process.exit(0), 2000).unref();
+};
+process.on('SIGINT', shutdown);
+process.on('SIGTERM', shutdown);

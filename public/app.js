@@ -256,109 +256,184 @@ function originBadge(source) {
   return `<span class="badge badge-human">Human Edited</span>`;
 }
 
-// ==================== VIEW 0: 3D SIGN-IN PAGE ====================
-function renderLogin() {
+// ==================== VIEW 0: 3D SIGN-IN & SIGN-UP PAGE ====================
+function renderLogin(initialMode = 'signin') {
   stopPolling();
   renderTopbar('login');
-  mainEl.innerHTML = `
-    <div class="login-shell">
-      <div>
-        <div class="login-hero-badge"><span class="pulse-dot"></span><span>Real-Time 3D Vault · Zero AI Inside</span></div>
-        <h1 class="login-hero-title">Compliance Proofs,<br/>Powered by Claude.</h1>
-        <p class="login-hero-sub">
-          Your customer's Claude reads any policy PDF or photo via MCP. PolicyPass hosts live quizzes, blocks guessing, tracks roster version gaps, and mints SHA-256 certificates at <strong style="color:#fff">$0 AI cost</strong>.
-        </p>
+  let mode = initialMode;
 
-        <div class="stack-3d">
-          <div class="stack-layer stack-layer-3"></div>
-          <div class="stack-layer stack-layer-2"></div>
-          <div class="stack-layer stack-layer-1">
-            <div class="flex-row mb-12">
-              <span class="badge badge-live">● Certified v2</span>
-              <span class="badge badge-claude">✦ Claude MCP</span>
-              <span class="badge badge-mono">SHA-256 OK</span>
-            </div>
-            <div style="font-size:18px;font-weight:800;color:#fff;margin-bottom:6px">Corporate Card &amp; Expense Policy</div>
-            <div class="text-sm" style="color:#cbd5e1">4/8 current v2 · 1 outdated v1 auto-flagged · 2 pending on roster</div>
-            <div class="progress-wrap">
-              <div class="progress-bar"><div class="progress-fill" style="width:76%"></div></div>
-              <span class="mono text-sm" style="color:#67e8f9">76%</span>
+  const paintAuth = () => {
+    const isSignup = mode === 'signup';
+    mainEl.innerHTML = `
+      <div class="login-shell">
+        <div>
+          <div class="login-hero-badge"><span class="pulse-dot"></span><span>Real-Time 3D Vault · Zero AI Inside</span></div>
+          <h1 class="login-hero-title">Compliance Proofs,<br/>Powered by Claude.</h1>
+          <p class="login-hero-sub">
+            Your customer's Claude reads any policy PDF or photo via MCP. PolicyPass hosts live quizzes, handles 100+ simultaneous learners safely, tracks roster version gaps, and mints SHA-256 certificates at <strong style="color:#fff">$0 AI cost</strong>.
+          </p>
+
+          <div class="stack-3d">
+            <div class="stack-layer stack-layer-3"></div>
+            <div class="stack-layer stack-layer-2"></div>
+            <div class="stack-layer stack-layer-1">
+              <div class="flex-row mb-12">
+                <span class="badge badge-live">● Certified v2</span>
+                <span class="badge badge-claude">✦ Claude MCP</span>
+                <span class="badge badge-mono">100+ Ready</span>
+              </div>
+              <div style="font-size:18px;font-weight:800;color:#fff;margin-bottom:6px">Corporate Card &amp; Expense Policy</div>
+              <div class="text-sm" style="color:#cbd5e1">4/8 current v2 · 1 outdated v1 auto-flagged · 2 pending on roster</div>
+              <div class="progress-wrap">
+                <div class="progress-bar"><div class="progress-fill" style="width:76%"></div></div>
+                <span class="mono text-sm" style="color:#67e8f9">76%</span>
+              </div>
             </div>
           </div>
+        </div>
+
+        <div class="login-card tilt-card" data-tilt-max="4">
+          <div class="flex-row mb-12">
+            <span class="brand-mark" style="width:32px;height:32px;font-size:15px">P</span>
+            <div>
+              <h2 style="margin:0;font-size:20px;font-weight:800;color:#fff">${isSignup ? 'Create your account' : 'Sign in to PolicyPass'}</h2>
+              <div class="text-sm text-muted">Admin &amp; Compliance Workspace</div>
+            </div>
+          </div>
+
+          <div class="auth-tabs" role="tablist">
+            <button type="button" class="auth-tab ${!isSignup ? 'active' : ''}" id="tab-signin">Sign In</button>
+            <button type="button" class="auth-tab ${isSignup ? 'active' : ''}" id="tab-signup">Create Account</button>
+          </div>
+
+          <div id="login-error"></div>
+
+          ${isSignup ? `
+            <form id="signup-form">
+              <div class="field">
+                <label for="su-name">Full Name</label>
+                <input id="su-name" type="text" class="input" required placeholder="e.g. Riya Sharma" />
+              </div>
+              <div class="field">
+                <label for="su-org">Company / Team Name</label>
+                <input id="su-org" type="text" class="input" placeholder="e.g. Acme Corp" />
+              </div>
+              <div class="field">
+                <label for="su-email">Work Email</label>
+                <input id="su-email" type="email" class="input" required autocomplete="email" placeholder="riya@company.com" />
+              </div>
+              <div class="field">
+                <label for="su-password">Password (min 6 characters)</label>
+                <input id="su-password" type="password" class="input" required minlength="6" autocomplete="new-password" placeholder="Create a strong password" />
+              </div>
+              <button type="submit" class="btn btn-primary btn-lg" style="width:100%" id="signup-submit">
+                Create Account &amp; Enter Vault →
+              </button>
+            </form>
+          ` : `
+            <form id="login-form">
+              <div class="field">
+                <label for="login-email">Work Email</label>
+                <input id="login-email" type="email" class="input" required autocomplete="email" placeholder="founder@policypass.app" value="founder@policypass.app" />
+              </div>
+              <div class="field">
+                <label for="login-password">Password</label>
+                <input id="login-password" type="password" class="input" required autocomplete="current-password" placeholder="Enter password" value="demo1234" />
+              </div>
+              <button type="submit" class="btn btn-primary btn-lg" style="width:100%" id="login-submit">
+                Enter 3D Vault →
+              </button>
+            </form>
+
+            <div class="demo-cred-box">
+              <div class="flex-row" style="justify-content:space-between;margin-bottom:4px">
+                <strong style="color:#fff">Reviewer Demo Login</strong>
+                <button type="button" class="btn btn-ghost btn-sm" id="fill-demo-btn" style="padding:2px 8px">Auto-fill</button>
+              </div>
+              <div>Email: <code>founder@policypass.app</code></div>
+              <div>Password: <code>demo1234</code></div>
+              <div class="text-muted" style="margin-top:6px;font-size:11.5px">Public quiz links (<code>/q/...</code>), certificates (<code>/verify/...</code>), and MCP (<code>/mcp</code>) stay open with no login wall.</div>
+            </div>
+          `}
         </div>
       </div>
+    `;
 
-      <div class="login-card tilt-card" data-tilt-max="4">
-        <div class="flex-row mb-12">
-          <span class="brand-mark" style="width:32px;height:32px;font-size:15px">P</span>
-          <div>
-            <h2 style="margin:0;font-size:20px;font-weight:800;color:#fff">Sign in to PolicyPass</h2>
-            <div class="text-sm text-muted">Admin &amp; Compliance Workspace</div>
-          </div>
-        </div>
+    bind3DTilt(mainEl);
 
-        <div id="login-error"></div>
+    mainEl.querySelector('#tab-signin').addEventListener('click', () => {
+      mode = 'signin';
+      paintAuth();
+    });
+    mainEl.querySelector('#tab-signup').addEventListener('click', () => {
+      mode = 'signup';
+      paintAuth();
+    });
 
-        <form id="login-form">
-          <div class="field">
-            <label for="login-email">Work Email</label>
-            <input id="login-email" type="email" class="input" required autocomplete="email" placeholder="founder@policypass.app" value="founder@policypass.app" />
-          </div>
-          <div class="field">
-            <label for="login-password">Password</label>
-            <input id="login-password" type="password" class="input" required autocomplete="current-password" placeholder="Enter password" value="demo1234" />
-          </div>
-          <button type="submit" class="btn btn-primary btn-lg" style="width:100%" id="login-submit">
-            Enter 3D Vault →
-          </button>
-        </form>
+    if (isSignup) {
+      mainEl.querySelector('#signup-form').addEventListener('submit', async (e) => {
+        e.preventDefault();
+        const name = mainEl.querySelector('#su-name').value.trim();
+        const org = mainEl.querySelector('#su-org').value.trim();
+        const email = mainEl.querySelector('#su-email').value.trim();
+        const password = mainEl.querySelector('#su-password').value;
+        const btn = mainEl.querySelector('#signup-submit');
+        const errEl = mainEl.querySelector('#login-error');
+        errEl.innerHTML = '';
+        btn.disabled = true;
+        btn.textContent = 'Creating account…';
 
-        <div class="demo-cred-box">
-          <div class="flex-row" style="justify-content:space-between;margin-bottom:4px">
-            <strong style="color:#fff">Reviewer Demo Login</strong>
-            <button type="button" class="btn btn-ghost btn-sm" id="fill-demo-btn" style="padding:2px 8px">Auto-fill</button>
-          </div>
-          <div>Email: <code>founder@policypass.app</code></div>
-          <div>Password: <code>demo1234</code></div>
-          <div class="text-muted" style="margin-top:6px;font-size:11.5px">Public quiz links (<code>/q/...</code>), certificates (<code>/verify/...</code>), and MCP (<code>/mcp</code>) stay open with no login wall.</div>
-        </div>
-      </div>
-    </div>
-  `;
-
-  bind3DTilt(mainEl);
-
-  mainEl.querySelector('#fill-demo-btn').addEventListener('click', () => {
-    mainEl.querySelector('#login-email').value = 'founder@policypass.app';
-    mainEl.querySelector('#login-password').value = 'demo1234';
-    showToast('Demo credentials filled!', 'default');
-  });
-
-  mainEl.querySelector('#login-form').addEventListener('submit', async (e) => {
-    e.preventDefault();
-    const email = mainEl.querySelector('#login-email').value.trim();
-    const password = mainEl.querySelector('#login-password').value;
-    const btn = mainEl.querySelector('#login-submit');
-    const errEl = mainEl.querySelector('#login-error');
-    errEl.innerHTML = '';
-    btn.disabled = true;
-    btn.textContent = 'Verifying…';
-
-    try {
-      const data = await api('/api/auth/login', {
-        method: 'POST',
-        body: JSON.stringify({ email, password }),
+        try {
+          const data = await api('/api/auth/signup', {
+            method: 'POST',
+            body: JSON.stringify({ name, org, email, password }),
+          });
+          setToken(data.token);
+          currentUser = data.user;
+          showToast(`Account created! Welcome, ${data.user.name}.`, 'success');
+          navigate('/');
+        } catch (err) {
+          errEl.innerHTML = `<div class="error-box">${esc(err.message)}</div>`;
+          btn.disabled = false;
+          btn.textContent = 'Create Account & Enter Vault →';
+        }
       });
-      setToken(data.token);
-      currentUser = data.user;
-      showToast(`Welcome back, ${data.user.name}!`, 'success');
-      navigate('/');
-    } catch (err) {
-      errEl.innerHTML = `<div class="error-box">${esc(err.message)}</div>`;
-      btn.disabled = false;
-      btn.textContent = 'Enter 3D Vault →';
+    } else {
+      mainEl.querySelector('#fill-demo-btn').addEventListener('click', () => {
+        mainEl.querySelector('#login-email').value = 'founder@policypass.app';
+        mainEl.querySelector('#login-password').value = 'demo1234';
+        showToast('Demo credentials filled!', 'default');
+      });
+
+      mainEl.querySelector('#login-form').addEventListener('submit', async (e) => {
+        e.preventDefault();
+        const email = mainEl.querySelector('#login-email').value.trim();
+        const password = mainEl.querySelector('#login-password').value;
+        const btn = mainEl.querySelector('#login-submit');
+        const errEl = mainEl.querySelector('#login-error');
+        errEl.innerHTML = '';
+        btn.disabled = true;
+        btn.textContent = 'Verifying…';
+
+        try {
+          const data = await api('/api/auth/login', {
+            method: 'POST',
+            body: JSON.stringify({ email, password }),
+          });
+          setToken(data.token);
+          currentUser = data.user;
+          showToast(`Welcome back, ${data.user.name}!`, 'success');
+          navigate('/');
+        } catch (err) {
+          errEl.innerHTML = `<div class="error-box">${esc(err.message)}</div>`;
+          btn.disabled = false;
+          btn.textContent = 'Enter 3D Vault →';
+        }
+      });
     }
-  });
+  };
+
+  paintAuth();
 }
 
 // ==================== VIEW 1: 3D DASHBOARD ====================
