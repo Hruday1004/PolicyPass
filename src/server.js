@@ -7,8 +7,10 @@ import {
   deleteAssessment,
   exportAuditCsv,
   getAssessmentByIdOrSlug,
+  getAuditPack,
   getComplianceReport,
   getMcpLogs,
+  getOverdueRoster,
   getPublicAssessment,
   getReceipt,
   getRecentAttempts,
@@ -102,6 +104,27 @@ app.get('/api/assessments/:idOrSlug/report', (req, res) => {
   res.json({ report });
 });
 
+app.get('/api/assessments/:idOrSlug/overdue', (req, res) => {
+  const overdue = getOverdueRoster(req.params.idOrSlug, resolveBaseUrl(req));
+  if (!overdue) return res.status(404).json({ error: 'Assessment not found.' });
+  res.json({ overdue });
+});
+
+app.get('/api/audit-pack', (req, res) => {
+  res.json(getAuditPack(resolveBaseUrl(req)));
+});
+
+app.get('/api/export/audit-pack.json', (req, res) => {
+  const pack = getAuditPack(resolveBaseUrl(req));
+  res.setHeader('Content-Type', 'application/json; charset=utf-8');
+  res.setHeader('Content-Disposition', 'attachment; filename="policypass-soc2-audit-pack.json"');
+  res.send(JSON.stringify(pack, null, 2));
+});
+
+app.get('/api/mcp-info', (req, res) => {
+  res.json(getMcpInfoPayload(req));
+});
+
 app.post('/api/assessments', (req, res) => {
   try {
     const created = createAssessment(req.body, { source: 'web_ui' });
@@ -192,7 +215,7 @@ const sendSpa = (_req, res) => {
 
 app.use(express.static(PUBLIC_DIR));
 
-app.get(['/', '/connect', '/q/:slug', '/verify/:receiptId', '/edit/:id'], sendSpa);
+app.get(['/', '/audit', '/connect', '/q/:slug', '/verify/:receiptId', '/edit/:id'], sendSpa);
 
 // Express 5 catch-all fallback for non-API routes
 app.use((req, res) => {

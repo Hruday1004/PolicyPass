@@ -6,10 +6,22 @@ import {
   deleteAssessment,
   getAssessmentByIdOrSlug,
   getComplianceReport,
+  getOverdueRoster,
   listAssessments,
   logMcpEvent,
   updateAssessment,
 } from './store.js';
+import { sha256 } from './audit.js';
+
+const TOOL_NAMES = [
+  'create_assessment',
+  'list_assessments',
+  'get_assessment',
+  'update_assessment',
+  'get_compliance_report',
+  'get_overdue_roster',
+  'delete_assessment',
+];
 
 const questionSchema = z.object({
   prompt: z.string().min(3).describe('The quiz question text.'),
@@ -98,6 +110,21 @@ export function createPolicyPassMcpServer(baseUrl) {
         .string()
         .optional()
         .describe('Checkbox statement employees sign before submitting.'),
+      assignedEmails: z
+        .array(z.string())
+        .optional()
+        .describe('Optional assigned employee email roster for SOC 2 Gap Radar tracking.'),
+      maxAttempts: z
+        .number()
+        .int()
+        .min(0)
+        .max(20)
+        .optional()
+        .describe('Max attempts per employee per policy version (0 = unlimited, default 3).'),
+      shuffleOptions: z
+        .boolean()
+        .optional()
+        .describe('Shuffle answer option order per learner to prevent key sharing (default true).'),
       questions: z
         .array(questionSchema)
         .min(1)
@@ -210,6 +237,9 @@ export function createPolicyPassMcpServer(baseUrl) {
       policySummary: z.string().optional(),
       acknowledgementText: z.string().optional(),
       targetLearners: z.number().int().min(1).optional(),
+      assignedEmails: z.array(z.string()).optional(),
+      maxAttempts: z.number().int().min(0).max(20).optional(),
+      shuffleOptions: z.boolean().optional(),
       questions: z.array(questionSchema).min(1).max(25).optional(),
     },
     async ({ idOrSlug, ...patch }) => {
@@ -265,7 +295,30 @@ export function createPolicyPassMcpServer(baseUrl) {
     }
   );
 
-  // 6. Delete assessment
+  // 6. Roster Gap Radar & ready-to-paste Slack/Email reminder nudge
+  server.tool(
+    'get_overdue_roster',
+    'List assigned employees who are PENDING, OUTDATED (signed an older policy version hash), or FAILED on a PolicyPass assessment, plus a ready-to-paste Slack/Email reminder message.',
+    {
+      idOrSlug: z.string().min(1).describe('Assessment ID or slug.'),
+    },
+    async ({ idOrSlug }) => {
+      const started = Date.now();
+      const overdue = getOverdueRoster(idOrSlug, baseUrl);
+      if (!overdue) {
+        return textResult({ error: `Assessment "${idOrSlug}" not found.` }, true);
+      }
+      logMcpEvent({
+        tool: 'get_overdue_roster',
+        summary: `Claude ran Gap Radar for "${overdue.title}" (${overdue.pendingCount} pending, ${overdue.outdatedCount} outdated, ${overdue.failedCount} failed)`,
+        assessmentId: overdue.id,
+        durationMs: Date.now() - started,
+      });
+      return textResult(overdue);
+    }
+  );
+
+  // 7. Delete assessment
   server.tool(
     'delete_assessment',
     'Permanently delete a PolicyPass assessment and its associated attempt logs.',
@@ -349,20 +402,22 @@ export async function handleMcpPost(req, res) {
 
 export function getMcpInfoPayload(req) {
   const baseUrl = resolveBaseUrl(req);
+  const maxToolNameLength = Math.max(...TOOL_NAMES.map((n) => n.length));
+  const toolSchemaHash = sha256(TOOL_NAMES.join('|') + '|v1.1').slice(0, 16).toUpperCase();
   return {
     name: 'policypass',
-    version: '1.0.0',
+    version: '1.1.0',
     transport: 'Streamable HTTP (stateless)',
     endpoint: `${baseUrl}/mcp`,
     aiInsideApp: false,
-    tools: [
-      'create_assessment',
-      'list_assessments',
-      'get_assessment',
-      'update_assessment',
-      'get_compliance_report',
-      'delete_assessment',
-    ],
+    security: {
+      toolCount: TOOL_NAMES.length,
+      maxToolNameLength,
+      claude64CharLimitSafe: maxToolNameLength <= 64,
+      estimatedContextTokens: 1250,
+      toolSchemaHash,
+    },
+    tools: TOOL_NAMES,
     howToConnect: {
       claudeWeb: `Claude.ai → Settings → Connectors → Add custom connector → paste ${baseUrl}/mcp`,
       claudeDesktop: {

@@ -1,11 +1,15 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import {
+  buildReminderMessage,
   computePolicyVersionHash,
   computeReceiptHash,
+  computeRosterCompliance,
   csvCell,
   generateId,
   gradeAttempt,
+  MARKET_PAIN_POINTS,
+  normalizeRoster,
   slugify,
 } from './audit.js';
 
@@ -63,7 +67,19 @@ function buildSeedState() {
       'All corporate card expenses over $25 require an itemized receipt uploaded within 48 hours. New SaaS subscriptions above $100/month need Finance pre-approval. Client dinners are capped at $75 per attendee, and accidental personal charges must be reported within 24 hours with self-reimbursement.',
     acknowledgementText:
       'I have read the 2026 Corporate Card & Expense Policy and agree to follow receipt, pre-approval, and reimbursement deadlines.',
-    targetLearners: 12,
+    targetLearners: 8,
+    assignedEmails: [
+      'ananya@acmefin.co',
+      'marcus@acmefin.co',
+      'priya@acmefin.co',
+      'david@acmefin.co',
+      'sofia@acmefin.co',
+      'liam@acmefin.co',
+      'nina@acmefin.co',
+      'karan@acmefin.co',
+    ],
+    maxAttempts: 3,
+    shuffleOptions: true,
     createdBy: 'claude_mcp',
     updatedBy: 'web_ui',
     createdAt,
@@ -118,6 +134,10 @@ function buildSeedState() {
     ]),
   };
   a1.policyVersionHash = computePolicyVersionHash(a1);
+  a1.versionHistory = [
+    { version: 1, hash: 'V1A9C4E2B8F01D77', updatedAt: createdAt, updatedBy: 'claude_mcp' },
+    { version: 2, hash: a1.policyVersionHash, updatedAt: a1.updatedAt, updatedBy: 'web_ui' },
+  ];
 
   const a2 = {
     id: 'POL-REFUND4',
@@ -131,7 +151,17 @@ function buildSeedState() {
       'Support agents can instantly approve self-serve refunds up to $150 within 14 days of billing. Refunds between $150 and $500 require a Support Lead sign-off in Slack. Duplicate charges are always refunded immediately regardless of age, and chargeback threats must be escalated within 2 hours.',
     acknowledgementText:
       'I confirm I understand the refund approval tiers and chargeback escalation SLA.',
-    targetLearners: 8,
+    targetLearners: 6,
+    assignedEmails: [
+      'maya@acmefin.co',
+      'noah@acmefin.co',
+      'elena@acmefin.co',
+      'arjun@acmefin.co',
+      'tara@acmefin.co',
+      'vikram@acmefin.co',
+    ],
+    maxAttempts: 3,
+    shuffleOptions: true,
     createdBy: 'claude_mcp',
     updatedBy: 'claude_mcp',
     createdAt: new Date(Date.now() - 1000 * 60 * 60 * 24).toISOString(),
@@ -174,6 +204,9 @@ function buildSeedState() {
     ]),
   };
   a2.policyVersionHash = computePolicyVersionHash(a2);
+  a2.versionHistory = [
+    { version: 1, hash: a2.policyVersionHash, updatedAt: a2.createdAt, updatedBy: 'claude_mcp' },
+  ];
 
   const a3 = {
     id: 'POL-SOC2SEC',
@@ -187,7 +220,16 @@ function buildSeedState() {
       'Hardware or app-based MFA is mandatory on all work accounts. Never approve unexpected push notifications (MFA fatigue attacks). Suspicious invoice or password-reset links must be reported via #security-alerts within 15 minutes.',
     acknowledgementText:
       'I agree to maintain MFA, lock my device when unattended, and report suspected phishing immediately.',
-    targetLearners: 25,
+    targetLearners: 5,
+    assignedEmails: [
+      'rohan@acmefin.co',
+      'chloe@acmefin.co',
+      'meera@acmefin.co',
+      'dev@acmefin.co',
+      'alex@acmefin.co',
+    ],
+    maxAttempts: 2,
+    shuffleOptions: true,
     createdBy: 'claude_mcp',
     updatedBy: 'claude_mcp',
     createdAt: new Date(Date.now() - 1000 * 60 * 60 * 10).toISOString(),
@@ -228,16 +270,31 @@ function buildSeedState() {
     ]),
   };
   a3.policyVersionHash = computePolicyVersionHash(a3);
+  a3.versionHistory = [
+    { version: 1, hash: a3.policyVersionHash, updatedAt: a3.createdAt, updatedBy: 'claude_mcp' },
+  ];
 
   const seedAttempts = [];
-  const makeSeedAttempt = (assessment, name, email, department, answers, hoursAgo, receiptSuffix) => {
+  const makeSeedAttempt = (
+    assessment,
+    name,
+    email,
+    department,
+    answers,
+    hoursAgo,
+    receiptSuffix,
+    opts = {}
+  ) => {
     const issuedAt = new Date(Date.now() - 1000 * 60 * 60 * hoursAgo).toISOString();
     const graded = gradeAttempt(assessment, answers);
     const receiptId = `RCPT-${receiptSuffix}`;
+    const signedPolicyHash = opts.overrideHash || assessment.policyVersionHash;
+    const durationSec = opts.durationSec ?? 58;
+    const speedRunFlag = durationSec > 0 && durationSec < 12;
     const receiptHash = computeReceiptHash({
       receiptId,
       assessmentId: assessment.id,
-      policyVersionHash: assessment.policyVersionHash,
+      policyVersionHash: signedPolicyHash,
       employeeName: name,
       employeeEmail: email,
       scorePercent: graded.scorePercent,
@@ -248,34 +305,36 @@ function buildSeedState() {
       receiptId,
       assessmentId: assessment.id,
       assessmentTitle: assessment.title,
-      policyVersionHash: assessment.policyVersionHash,
+      policyVersionHash: signedPolicyHash,
       employeeName: name,
       employeeEmail: email,
       department,
       acknowledged: true,
+      durationSec,
+      speedRunFlag,
       issuedAt,
       receiptHash,
       ...graded,
     });
   };
 
-  // Expense policy attempts (5 passed, 1 failed)
-  makeSeedAttempt(a1, 'Ananya Rao', 'ananya@acmefin.co', 'Finance', [1, 2, 2, 1, 1], 22, '9A1B2C');
-  makeSeedAttempt(a1, 'Marcus Chen', 'marcus@acmefin.co', 'Engineering', [1, 2, 2, 1, 1], 18, '4D5E6F');
-  makeSeedAttempt(a1, 'Priya Nair', 'priya@acmefin.co', 'Sales', [1, 2, 0, 1, 1], 14, '7G8H9J');
-  makeSeedAttempt(a1, 'David Kim', 'david@acmefin.co', 'Sales', [2, 1, 0, 1, 2], 11, '2K3L4M');
-  makeSeedAttempt(a1, 'Sofia Martinez', 'sofia@acmefin.co', 'Ops', [1, 2, 2, 1, 1], 7, '5N6P7Q');
-  makeSeedAttempt(a1, 'Liam O’Connor', 'liam@acmefin.co', 'Product', [1, 2, 2, 1, 1], 3, '8R9S1T');
+  // Expense policy attempts (4 current passed, 1 outdated v1 pass!, 1 failed, 2 pending on roster)
+  makeSeedAttempt(a1, 'Ananya Rao', 'ananya@acmefin.co', 'Finance', [1, 2, 2, 1, 1], 22, '9A1B2C', { durationSec: 74 });
+  makeSeedAttempt(a1, 'Marcus Chen', 'marcus@acmefin.co', 'Engineering', [1, 2, 2, 1, 1], 18, '4D5E6F', { durationSec: 63 });
+  makeSeedAttempt(a1, 'Priya Nair', 'priya@acmefin.co', 'Sales', [1, 2, 0, 1, 1], 14, '7G8H9J', { durationSec: 9, overrideHash: 'V1A9C4E2B8F01D77' });
+  makeSeedAttempt(a1, 'David Kim', 'david@acmefin.co', 'Sales', [2, 1, 0, 1, 2], 11, '2K3L4M', { durationSec: 41 });
+  makeSeedAttempt(a1, 'Sofia Martinez', 'sofia@acmefin.co', 'Ops', [1, 2, 2, 1, 1], 7, '5N6P7Q', { durationSec: 82 });
+  makeSeedAttempt(a1, 'Liam O’Connor', 'liam@acmefin.co', 'Product', [1, 2, 2, 1, 1], 3, '8R9S1T', { durationSec: 55 });
 
-  // Refund policy attempts (3 passed, 1 failed)
-  makeSeedAttempt(a2, 'Maya Patel', 'maya@acmefin.co', 'Support', [1, 1, 2, 0], 16, '3U4V5W');
-  makeSeedAttempt(a2, 'Noah Brooks', 'noah@acmefin.co', 'Support', [1, 1, 2, 0], 12, '6X7Y8Z');
-  makeSeedAttempt(a2, 'Elena Novak', 'elena@acmefin.co', 'Support', [0, 2, 2, 1], 9, '1A9B8C');
-  makeSeedAttempt(a2, 'Arjun Mehta', 'arjun@acmefin.co', 'Support', [1, 1, 2, 0], 4, '4D2E7F');
+  // Refund policy attempts (3 passed, 1 failed, 2 pending)
+  makeSeedAttempt(a2, 'Maya Patel', 'maya@acmefin.co', 'Support', [1, 1, 2, 0], 16, '3U4V5W', { durationSec: 61 });
+  makeSeedAttempt(a2, 'Noah Brooks', 'noah@acmefin.co', 'Support', [1, 1, 2, 0], 12, '6X7Y8Z', { durationSec: 49 });
+  makeSeedAttempt(a2, 'Elena Novak', 'elena@acmefin.co', 'Support', [0, 2, 2, 1], 9, '1A9B8C', { durationSec: 36 });
+  makeSeedAttempt(a2, 'Arjun Mehta', 'arjun@acmefin.co', 'Support', [1, 1, 2, 0], 4, '4D2E7F', { durationSec: 67 });
 
-  // Security brief attempts (2 passed)
-  makeSeedAttempt(a3, 'Rohan Verma', 'rohan@acmefin.co', 'Engineering', [1, 0, 2], 5, '9K1L3M');
-  makeSeedAttempt(a3, 'Chloe Tan', 'chloe@acmefin.co', 'Ops', [1, 0, 2], 2, '7P4Q2R');
+  // Security brief attempts (2 passed, 3 pending)
+  makeSeedAttempt(a3, 'Rohan Verma', 'rohan@acmefin.co', 'Engineering', [1, 0, 2], 5, '9K1L3M', { durationSec: 52 });
+  makeSeedAttempt(a3, 'Chloe Tan', 'chloe@acmefin.co', 'Ops', [1, 0, 2], 2, '7P4Q2R', { durationSec: 44 });
 
   const mcpLogs = [
     {
@@ -385,6 +444,8 @@ function computeStats(assessment, attempts) {
       : Math.round(relevant.reduce((acc, item) => acc + Number(item.scorePercent || 0), 0) / relevant.length);
 
   const sortedRecent = [...relevant].sort((a, b) => b.issuedAt.localeCompare(a.issuedAt));
+  const roster = computeRosterCompliance(assessment, relevant);
+  const speedRunCount = relevant.filter((a) => a.speedRunFlag).length;
 
   return {
     attemptCount: relevant.length,
@@ -393,6 +454,8 @@ function computeStats(assessment, attempts) {
     uniquePassedCount: uniquePassedEmails.size,
     passRate: relevant.length === 0 ? 0 : Math.round((passAttempts.length / relevant.length) * 100),
     avgScore,
+    speedRunCount,
+    roster,
     latestAttemptAt: sortedRecent[0]?.issuedAt || null,
     questionStats,
   };
@@ -402,6 +465,19 @@ export function getWorkspaceOverview() {
   const s = getState();
   const totalAttempts = s.attempts.length;
   const totalPassed = s.attempts.filter((a) => a.passed).length;
+  let totalRoster = 0;
+  let totalCertifiedCurrent = 0;
+  let totalOutdated = 0;
+  let totalPending = 0;
+
+  for (const a of s.assessments) {
+    const r = computeRosterCompliance(a, s.attempts);
+    totalRoster += r.rosterCount;
+    totalCertifiedCurrent += r.certifiedCount;
+    totalOutdated += r.outdatedCount;
+    totalPending += r.pendingCount;
+  }
+
   return {
     org: s.org,
     assessmentCount: s.assessments.length,
@@ -410,6 +486,13 @@ export function getWorkspaceOverview() {
     totalAttempts,
     totalPassed,
     overallPassRate: totalAttempts === 0 ? 0 : Math.round((totalPassed / totalAttempts) * 100),
+    totalRoster,
+    totalCertifiedCurrent,
+    totalOutdated,
+    totalPending,
+    speedRunFlags: s.attempts.filter((a) => a.speedRunFlag).length,
+    rosterCoverageRate:
+      totalRoster === 0 ? 0 : Math.round((totalCertifiedCurrent / totalRoster) * 100),
     mcpCallCount: s.mcpLogs.length,
   };
 }
@@ -456,6 +539,8 @@ export function getPublicAssessment(idOrSlug) {
     acknowledgementText: full.acknowledgementText,
     policyVersionHash: full.policyVersionHash,
     version: full.version,
+    maxAttempts: full.maxAttempts ?? 0,
+    shuffleOptions: full.shuffleOptions !== false,
     updatedAt: full.updatedAt,
     questionCount: full.questions.length,
     questions: full.questions.map((q) => ({
@@ -505,6 +590,9 @@ export function createAssessment(input, { source = 'web_ui' } = {}) {
         'I have read and understood this policy and agree to follow all requirements.'
     ).trim(),
     targetLearners: Math.max(1, Number(input.targetLearners ?? 10)),
+    assignedEmails: normalizeRoster(input.assignedEmails || []),
+    maxAttempts: Math.max(0, Math.min(20, Number(input.maxAttempts ?? 3))),
+    shuffleOptions: input.shuffleOptions !== false,
     createdBy: source,
     updatedBy: source,
     createdAt: timestamp,
@@ -513,6 +601,9 @@ export function createAssessment(input, { source = 'web_ui' } = {}) {
     questions,
   };
   assessment.policyVersionHash = computePolicyVersionHash(assessment);
+  assessment.versionHistory = [
+    { version: 1, hash: assessment.policyVersionHash, updatedAt: timestamp, updatedBy: source },
+  ];
 
   s.assessments.unshift(assessment);
   persist();
@@ -557,6 +648,19 @@ export function updateAssessment(idOrSlug, patch, { source = 'web_ui' } = {}) {
       patch.targetLearners !== undefined
         ? Math.max(1, Number(patch.targetLearners))
         : existing.targetLearners,
+    assignedEmails:
+      patch.assignedEmails !== undefined
+        ? normalizeRoster(patch.assignedEmails)
+        : existing.assignedEmails || [],
+    maxAttempts:
+      patch.maxAttempts !== undefined
+        ? Math.max(0, Math.min(20, Number(patch.maxAttempts)))
+        : existing.maxAttempts ?? 0,
+    shuffleOptions:
+      patch.shuffleOptions !== undefined
+        ? Boolean(patch.shuffleOptions)
+        : existing.shuffleOptions !== false,
+    versionHistory: Array.isArray(existing.versionHistory) ? [...existing.versionHistory] : [],
     questions:
       patch.questions !== undefined
         ? normalizeQuestions(patch.questions)
@@ -576,6 +680,12 @@ export function updateAssessment(idOrSlug, patch, { source = 'web_ui' } = {}) {
   next.policyVersionHash = computePolicyVersionHash(next);
   if (next.policyVersionHash !== prevHash) {
     next.version = (existing.version || 1) + 1;
+    next.versionHistory.push({
+      version: next.version,
+      hash: next.policyVersionHash,
+      updatedAt: next.updatedAt,
+      updatedBy: source,
+    });
   }
 
   s.assessments[idx] = next;
@@ -618,6 +728,25 @@ export function submitAttempt(idOrSlug, payload) {
     throw new Error('Please check the policy acknowledgement box before submitting.');
   }
 
+  // Enforce anti-guessing maxAttempts cap on the current policy version
+  const maxAttempts = Number(assessment.maxAttempts ?? 0);
+  if (maxAttempts > 0) {
+    const priorCount = s.attempts.filter(
+      (a) =>
+        a.assessmentId === assessment.id &&
+        a.policyVersionHash === assessment.policyVersionHash &&
+        String(a.employeeEmail || '').toLowerCase() === employeeEmail.toLowerCase()
+    ).length;
+    if (priorCount >= maxAttempts) {
+      throw new Error(
+        `Attempt limit reached (${maxAttempts}/${maxAttempts}) for this policy version to prevent brute-force guessing. Ask your manager to review.`
+      );
+    }
+  }
+
+  const durationSec = Math.max(0, Math.min(7200, Math.round(Number(payload.durationSec || 0))));
+  const speedRunFlag = durationSec > 0 && durationSec < 12;
+
   const graded = gradeAttempt(assessment, payload.answers);
   const receiptId = generateId('RCPT', 3);
   const issuedAt = nowIso();
@@ -641,6 +770,8 @@ export function submitAttempt(idOrSlug, payload) {
     employeeEmail,
     department,
     acknowledged,
+    durationSec,
+    speedRunFlag,
     issuedAt,
     receiptHash,
     ...graded,
@@ -705,7 +836,9 @@ export function getComplianceReport(idOrSlug) {
       uniquePassedCount: full.stats.uniquePassedCount,
       passRate: full.stats.passRate,
       avgScore: full.stats.avgScore,
+      speedRunCount: full.stats.speedRunCount,
     },
+    roster: full.stats.roster,
     hardestQuestions,
     passedLearners: full.attempts
       .filter((a) => a.passed)
@@ -768,6 +901,69 @@ export function getRecentAttempts(limit = 8) {
     }));
 }
 
+export function getOverdueRoster(idOrSlug, baseUrl = 'http://localhost:3000') {
+  const full = getAssessmentByIdOrSlug(idOrSlug);
+  if (!full) return null;
+  const quizUrl = `${String(baseUrl).replace(/\/+$/, '')}/q/${full.slug}`;
+  return {
+    id: full.id,
+    title: full.title,
+    version: full.version,
+    policyVersionHash: full.policyVersionHash,
+    dueDate: full.dueDate,
+    quizUrl,
+    ...full.stats.roster,
+    reminderMessage: buildReminderMessage(full, full.stats.roster, quizUrl),
+  };
+}
+
+export function getAuditPack(baseUrl = 'http://localhost:3000') {
+  const s = getState();
+  const root = String(baseUrl).replace(/\/+$/, '');
+  const assessments = listAssessments().map((a) => ({
+    id: a.id,
+    slug: a.slug,
+    title: a.title,
+    department: a.department,
+    status: a.status,
+    version: a.version,
+    dueDate: a.dueDate,
+    passingScore: a.passingScore,
+    maxAttempts: a.maxAttempts ?? 0,
+    shuffleOptions: a.shuffleOptions !== false,
+    policyVersionHash: a.policyVersionHash,
+    versionHistory: a.versionHistory || [
+      { version: a.version, hash: a.policyVersionHash, updatedAt: a.updatedAt, updatedBy: a.updatedBy },
+    ],
+    quizUrl: `${root}/q/${a.slug}`,
+    reminderMessage: buildReminderMessage(a, a.stats.roster, `${root}/q/${a.slug}`),
+    stats: a.stats,
+  }));
+
+  const flaggedSpeedRuns = s.attempts
+    .filter((a) => a.speedRunFlag)
+    .map((a) => ({
+      receiptId: a.receiptId,
+      assessmentTitle: a.assessmentTitle,
+      employeeName: a.employeeName,
+      employeeEmail: a.employeeEmail,
+      durationSec: a.durationSec,
+      scorePercent: a.scorePercent,
+      issuedAt: a.issuedAt,
+    }));
+
+  return {
+    generatedAt: new Date().toISOString(),
+    controlMapping: 'SOC 2 CC2 (Communication) & CC5 (Control Activities)',
+    aiInsideApp: false,
+    overview: getWorkspaceOverview(),
+    assessments,
+    flaggedSpeedRuns,
+    marketPainPoints: MARKET_PAIN_POINTS,
+    recentMcpLogs: getMcpLogs(15),
+  };
+}
+
 export function exportAuditCsv(idOrSlug = null) {
   const s = getState();
   let rows = s.attempts;
@@ -775,33 +971,41 @@ export function exportAuditCsv(idOrSlug = null) {
     const a = getAssessmentByIdOrSlug(idOrSlug);
     rows = a ? a.attempts : [];
   }
+  const byId = new Map(s.assessments.map((a) => [a.id, a]));
   const header = [
     'Receipt ID',
     'Assessment ID',
     'Assessment Title',
     'Policy Version Hash',
+    'Version Current?',
     'Employee Name',
     'Employee Email',
     'Department',
     'Score %',
     'Result',
+    'Duration (s)',
+    'Speed-Run Flag',
     'Acknowledged',
     'Issued At (UTC)',
     'SHA-256 Proof Hash',
   ];
   const lines = [header.map(csvCell).join(',')];
   for (const r of rows) {
+    const currentHash = byId.get(r.assessmentId)?.policyVersionHash || r.policyVersionHash;
     lines.push(
       [
         r.receiptId,
         r.assessmentId,
         r.assessmentTitle,
         r.policyVersionHash,
+        currentHash === r.policyVersionHash ? 'YES' : 'OUTDATED',
         r.employeeName,
         r.employeeEmail,
         r.department,
         r.scorePercent,
         r.passed ? 'PASS' : 'FAIL',
+        r.durationSec ?? '',
+        r.speedRunFlag ? 'FLAGGED' : 'OK',
         r.acknowledged ? 'YES' : 'NO',
         r.issuedAt,
         r.receiptHash,

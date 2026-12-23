@@ -140,6 +140,7 @@ function renderTopbar(active = 'dashboard', isPublicMinimal = false) {
       </a>
       <nav class="nav-links">
         <a href="/" class="btn btn-ghost btn-sm ${active === 'dashboard' ? 'active' : ''}" data-nav="/">Dashboard</a>
+        <a href="/audit" class="btn btn-ghost btn-sm ${active === 'audit' ? 'active' : ''}" data-nav="/audit">Audit &amp; Gaps</a>
         <a href="/connect" class="btn btn-ghost btn-sm ${active === 'connect' ? 'active' : ''}" data-nav="/connect">Connect Claude (MCP)</a>
         <a href="/edit/new" class="btn btn-primary btn-sm" data-nav="/edit/new">+ New Quiz</a>
       </nav>
@@ -239,24 +240,24 @@ async function renderDashboard() {
 
         <div class="kpi-grid">
           <div class="kpi-card tilt-card" data-tilt-max="8">
-            <div class="kpi-label">Live Policies</div>
-            <div class="kpi-value">${overview.liveCount}</div>
-            <div class="kpi-hint">${overview.draftCount} draft · ${overview.assessmentCount} total</div>
+            <div class="kpi-label">Roster Coverage</div>
+            <div class="kpi-value emerald">${overview.rosterCoverageRate ?? 0}%</div>
+            <div class="kpi-hint">${overview.totalCertifiedCurrent ?? 0}/${overview.totalRoster ?? 0} current version</div>
           </div>
           <div class="kpi-card tilt-card" data-tilt-max="8">
-            <div class="kpi-label">Total Sign-Offs</div>
-            <div class="kpi-value">${overview.totalAttempts}</div>
-            <div class="kpi-hint">${overview.totalPassed} verified passed</div>
+            <div class="kpi-label">Version Gaps</div>
+            <div class="kpi-value" style="color:${(overview.totalOutdated || 0) > 0 ? 'var(--amber)' : 'var(--emerald)'}">${(overview.totalOutdated || 0) + (overview.totalPending || 0)}</div>
+            <div class="kpi-hint">${overview.totalOutdated ?? 0} outdated · ${overview.totalPending ?? 0} pending</div>
           </div>
           <div class="kpi-card tilt-card" data-tilt-max="8">
-            <div class="kpi-label">Pass Rate</div>
-            <div class="kpi-value emerald">${overview.overallPassRate}%</div>
-            <div class="kpi-hint">Deterministic grading</div>
+            <div class="kpi-label">Speed-Run Flags</div>
+            <div class="kpi-value" style="color:${(overview.speedRunFlags || 0) > 0 ? '#fdba74' : '#fff'}">${overview.speedRunFlags ?? 0}</div>
+            <div class="kpi-hint">&lt;12s anti-cheat watch</div>
           </div>
           <div class="kpi-card tilt-card" data-tilt-max="8">
             <div class="kpi-label">MCP Calls</div>
             <div class="kpi-value indigo">${overview.mcpCallCount}</div>
-            <div class="kpi-hint">Real-time sync</div>
+            <div class="kpi-hint">7 lean tools live</div>
           </div>
           <div class="kpi-card tilt-card" data-tilt-max="8">
             <div class="kpi-label">App AI Cost</div>
@@ -302,15 +303,26 @@ async function renderDashboard() {
 
                     <div class="progress-wrap">
                       <div class="progress-bar">
-                        <div class="progress-fill ${fillCls}" style="width:${a.stats.attemptCount === 0 ? 0 : pct}%"></div>
+                        <div class="progress-fill ${a.stats.roster?.coveragePercent >= 75 ? '' : a.stats.roster?.coveragePercent >= 40 ? 'warn' : 'low'}" style="width:${a.stats.roster?.rosterCount ? a.stats.roster.coveragePercent : (a.stats.attemptCount ? pct : 0)}%"></div>
                       </div>
-                      <span class="text-sm text-muted">${a.stats.uniquePassedCount}/${a.targetLearners} certified</span>
+                      <span class="text-sm text-muted">${a.stats.roster?.rosterCount ? `${a.stats.roster.certifiedCount}/${a.stats.roster.rosterCount} current v${a.version}` : `${a.stats.uniquePassedCount}/${a.targetLearners} certified`}</span>
                     </div>
+
+                    ${a.stats.roster?.rosterCount ? `
+                      <div class="gap-strip">
+                        <span class="badge badge-live">${a.stats.roster.certifiedCount} Certified</span>
+                        ${a.stats.roster.outdatedCount ? `<span class="badge badge-outdated">⚠ ${a.stats.roster.outdatedCount} Outdated v1</span>` : ''}
+                        ${a.stats.roster.failedCount ? `<span class="badge badge-fail">${a.stats.roster.failedCount} Failed</span>` : ''}
+                        ${a.stats.roster.pendingCount ? `<span class="badge badge-pending">${a.stats.roster.pendingCount} Pending</span>` : ''}
+                        ${a.stats.speedRunCount ? `<span class="badge badge-flag">⚡ ${a.stats.speedRunCount} Speed-Run</span>` : ''}
+                      </div>
+                    ` : ''}
 
                     <div class="assessment-actions">
                       <a href="/q/${esc(a.slug)}" class="btn btn-primary btn-sm" data-nav="/q/${esc(a.slug)}">Open Live Quiz</a>
                       <button class="btn btn-secondary btn-sm" data-copy="${esc(shareUrl)}">Copy Link</button>
-                      <a href="/edit/${esc(a.id)}" class="btn btn-secondary btn-sm" data-nav="/edit/${esc(a.id)}">Edit &amp; Audit</a>
+                      <button class="btn btn-secondary btn-sm" data-nudge="${esc(a.id)}">Copy Reminder</button>
+                      <a href="/edit/${esc(a.id)}" class="btn btn-secondary btn-sm" data-nav="/edit/${esc(a.id)}">Edit &amp; Roster</a>
                       <a href="/api/export/csv?assessment=${encodeURIComponent(a.id)}" class="btn btn-ghost btn-sm">CSV</a>
                     </div>
                   </article>
@@ -392,6 +404,16 @@ async function renderDashboard() {
           copyText(btn.getAttribute('data-copy'), 'Shareable quiz link copied!');
         });
       });
+      mainEl.querySelectorAll('[data-nudge]').forEach((btn) => {
+        btn.addEventListener('click', async () => {
+          try {
+            const { overdue } = await api(`/api/assessments/${encodeURIComponent(btn.getAttribute('data-nudge'))}/overdue`);
+            await copyText(overdue.reminderMessage, 'Slack/Email reminder nudge copied!');
+          } catch (err) {
+            showToast(err.message, 'error');
+          }
+        });
+      });
       bind3DTilt(mainEl);
     } catch (err) {
       if (!isBackground) {
@@ -419,6 +441,9 @@ async function renderEditor(id) {
       passingScore: 80,
       dueDate: new Date(Date.now() + 7 * 86400000).toISOString().slice(0, 10),
       targetLearners: 10,
+      assignedEmails: [],
+      maxAttempts: 3,
+      shuffleOptions: true,
       policySummary: '',
       acknowledgementText: 'I have read and understood this policy and agree to follow all requirements.',
       questions: [
@@ -453,6 +478,12 @@ function syncDraftFromDom() {
   editorDraft.passingScore = Number(val('ed-pass') || 80);
   editorDraft.dueDate = val('ed-due');
   editorDraft.targetLearners = Number(val('ed-target') || 10);
+  editorDraft.maxAttempts = Number(val('ed-max-attempts') || 0);
+  editorDraft.shuffleOptions = Boolean(document.getElementById('ed-shuffle')?.checked);
+  editorDraft.assignedEmails = val('ed-roster')
+    .split(/[\n,;]+/)
+    .map((s) => s.trim().toLowerCase())
+    .filter((s) => s && s.includes('@'));
   editorDraft.policySummary = val('ed-summary');
   editorDraft.acknowledgementText = val('ed-ack');
 
@@ -542,6 +573,24 @@ function paintEditor(isNew) {
             <label for="ed-ack">Acknowledgement Checkbox Text</label>
             <input id="ed-ack" class="input" value="${esc(a.acknowledgementText)}" />
           </div>
+
+          <div class="grid-2">
+            <div class="field">
+              <label for="ed-max-attempts">Anti-Guessing: Max Attempts / Version (0 = unlimited)</label>
+              <input id="ed-max-attempts" type="number" min="0" max="20" class="input" value="${a.maxAttempts ?? 3}" />
+            </div>
+            <div class="field" style="display:flex;align-items:flex-end;padding-bottom:6px">
+              <label style="display:inline-flex;align-items:center;gap:8px;cursor:pointer;margin:0">
+                <input id="ed-shuffle" type="checkbox" ${a.shuffleOptions !== false ? 'checked' : ''} />
+                <span>Shuffle answer options per learner</span>
+              </label>
+            </div>
+          </div>
+
+          <div class="field" style="margin-bottom:0">
+            <label for="ed-roster">Assigned Employee Roster (SOC 2 Gap Radar — comma or newline separated emails)</label>
+            <textarea id="ed-roster" class="textarea" style="min-height:76px;font-family:var(--font-mono);font-size:12.5px" placeholder="ananya@company.com, marcus@company.com, ...">${esc((a.assignedEmails || []).join(', '))}</textarea>
+          </div>
         </div>
 
         <div class="card">
@@ -627,6 +676,46 @@ function paintEditor(isNew) {
           </div>
 
           <div class="card">
+            <div class="card-header">
+              <h2 class="card-title">Roster Gap Radar (${a.stats.roster?.rosterCount || 0})</h2>
+              <button class="btn btn-secondary btn-sm" id="ed-copy-nudge">Copy Nudge</button>
+            </div>
+            ${!a.stats.roster?.rosterCount ? `<div class="text-sm text-muted">Add assigned emails in Policy Settings to detect missing &amp; outdated sign-offs.</div>` : `
+              <div class="table-wrap">
+                <table>
+                  <thead><tr><th>Employee</th><th>Status</th></tr></thead>
+                  <tbody>
+                    ${a.stats.roster.rows.map((row) => `
+                      <tr>
+                        <td>
+                          <div style="color:#fff;font-weight:600;font-size:12.5px">${esc(row.employeeName)}</div>
+                          <div class="text-sm text-muted">${esc(row.email)}</div>
+                        </td>
+                        <td>
+                          ${row.status === 'certified' ? `<span class="badge badge-live">Certified</span>` : row.status === 'outdated' ? `<span class="badge badge-outdated">Outdated</span>` : row.status === 'failed' ? `<span class="badge badge-fail">Failed</span>` : `<span class="badge badge-pending">Pending</span>`}
+                          ${row.speedRunFlag ? `<span class="badge badge-flag">⚡</span>` : ''}
+                        </td>
+                      </tr>
+                    `).join('')}
+                  </tbody>
+                </table>
+              </div>
+            `}
+          </div>
+
+          <div class="card">
+            <h2 class="card-title mb-12">Version History Trail</h2>
+            <div class="feed-list">
+              ${(a.versionHistory || []).slice().reverse().map((vh) => `
+                <div class="feed-item">
+                  <div class="feed-tool">v${vh.version} · ${esc(vh.hash)}</div>
+                  <div class="feed-time">${esc(vh.updatedBy)} · ${fmtUtc(vh.updatedAt)}</div>
+                </div>
+              `).join('')}
+            </div>
+          </div>
+
+          <div class="card">
             <h2 class="card-title mb-12">Sign-Off Log (${(a.attempts || []).length})</h2>
             ${(a.attempts || []).length === 0 ? `<div class="text-sm text-muted">No attempts yet. Share the live quiz link!</div>` : `
               <div class="table-wrap">
@@ -662,6 +751,14 @@ function paintEditor(isNew) {
   bind3DTilt(mainEl);
 
   mainEl.querySelector('#ed-copy-link')?.addEventListener('click', () => copyText(shareUrl, 'Quiz link copied!'));
+  mainEl.querySelector('#ed-copy-nudge')?.addEventListener('click', async () => {
+    try {
+      const { overdue } = await api(`/api/assessments/${encodeURIComponent(editorDraft.id)}/overdue`);
+      await copyText(overdue.reminderMessage, 'Slack/Email reminder nudge copied!');
+    } catch (err) {
+      showToast(err.message, 'error');
+    }
+  });
   mainEl.querySelector('#add-q-btn')?.addEventListener('click', () => {
     syncDraftFromDom();
     editorDraft.questions.push({ id: `Q-${Date.now()}`, prompt: '', options: ['', '', '', ''], correctIndex: 0, explanation: '' });
@@ -722,6 +819,9 @@ function paintEditor(isNew) {
       passingScore: editorDraft.passingScore,
       dueDate: editorDraft.dueDate,
       targetLearners: editorDraft.targetLearners,
+      assignedEmails: editorDraft.assignedEmails,
+      maxAttempts: editorDraft.maxAttempts,
+      shuffleOptions: editorDraft.shuffleOptions,
       policySummary: editorDraft.policySummary,
       acknowledgementText: editorDraft.acknowledgementText,
       questions: editorDraft.questions.map((q) => ({
@@ -772,6 +872,19 @@ async function renderQuiz(slug) {
     const data = await api(`/api/public/assessments/${encodeURIComponent(slug)}`);
     const a = data.assessment;
     const answers = {};
+    const startedAtMs = Date.now();
+
+    // Deterministic per-session option shuffle (prevents "1=B, 2=C" answer key sharing!)
+    const displayedOptions = a.questions.map((q) => {
+      const entries = q.options.map((text, origIndex) => ({ text, origIndex }));
+      if (a.shuffleOptions !== false) {
+        for (let i = entries.length - 1; i > 0; i -= 1) {
+          const j = Math.floor(Math.random() * (i + 1));
+          [entries[i], entries[j]] = [entries[j], entries[i]];
+        }
+      }
+      return entries;
+    });
 
     const paintQuiz = () => {
       mainEl.innerHTML = `
@@ -783,6 +896,8 @@ async function renderQuiz(slug) {
               <span class="badge badge-mono">Pass ≥ ${a.passingScore}%</span>
               <span class="badge badge-mono">Due ${esc(a.dueDate)}</span>
               <span class="badge badge-mono">Hash ${esc(a.policyVersionHash.slice(0, 8))}</span>
+              ${a.shuffleOptions !== false ? `<span class="badge badge-claude">Options Shuffled</span>` : ''}
+              ${a.maxAttempts > 0 ? `<span class="badge badge-outdated">Max ${a.maxAttempts} tries</span>` : ''}
             </div>
             <h1 class="page-title">${esc(a.title)}</h1>
             <div class="policy-box">
@@ -811,10 +926,10 @@ async function renderQuiz(slug) {
               ${a.questions.map((q, qIdx) => `
                 <div class="quiz-question">
                   <div class="quiz-q-title">${qIdx + 1}. ${esc(q.prompt)}</div>
-                  ${q.options.map((opt, oIdx) => `
-                    <label class="quiz-option ${answers[qIdx] === oIdx ? 'selected' : ''}" data-q="${qIdx}" data-o="${oIdx}">
-                      <input type="radio" name="qz-q-${qIdx}" value="${oIdx}" ${answers[qIdx] === oIdx ? 'checked' : ''} />
-                      <span>${esc(opt)}</span>
+                  ${displayedOptions[qIdx].map((entry) => `
+                    <label class="quiz-option ${answers[qIdx] === entry.origIndex ? 'selected' : ''}" data-q="${qIdx}" data-o="${entry.origIndex}">
+                      <input type="radio" name="qz-q-${qIdx}" value="${entry.origIndex}" ${answers[qIdx] === entry.origIndex ? 'checked' : ''} />
+                      <span>${esc(entry.text)}</span>
                     </label>
                   `).join('')}
                 </div>
@@ -863,6 +978,7 @@ async function renderQuiz(slug) {
               department,
               answers: a.questions.map((_, idx) => (answers[idx] !== undefined ? answers[idx] : -1)),
               acknowledged,
+              durationSec: Math.max(1, Math.round((Date.now() - startedAtMs) / 1000)),
             }),
           });
           paintResult(res.attempt);
@@ -892,6 +1008,7 @@ async function renderQuiz(slug) {
                 <div><div class="kpi-label">Receipt ID</div><div class="mono" style="color:var(--cyan)"><strong>${esc(attempt.receiptId)}</strong></div></div>
                 <div><div class="kpi-label">Issued At</div><div class="mono" style="color:#fff">${fmtUtc(attempt.issuedAt)}</div></div>
               </div>
+              ${attempt.speedRunFlag ? `<div class="mt-12"><span class="badge badge-flag">⚡ Speed-Run Flag (${attempt.durationSec}s completion — flagged for auditor review)</span></div>` : ''}
 
               <div class="cert-hash">
                 <strong>SHA-256 Cryptographic Proof Hash:</strong><br/>
@@ -1006,12 +1123,142 @@ async function renderVerify(receiptId) {
   }
 }
 
-// ==================== VIEW 5: CONNECT CLAUDE (MCP) ====================
+// ==================== VIEW 5: SOC 2 AUDIT PACK & MARKET DIFFICULTIES ====================
+async function renderAudit() {
+  stopPolling();
+  renderTopbar('audit');
+  mainEl.innerHTML = `<div class="loading-state">Assembling SOC 2 CC2/CC5 Audit Evidence Pack…</div>`;
+
+  try {
+    const pack = await api('/api/audit-pack');
+    const ov = pack.overview;
+
+    mainEl.innerHTML = `
+      <div class="page-header">
+        <div>
+          <h1 class="page-title">Audit Pack &amp; Real-World Pain Points</h1>
+          <p class="page-subtitle">${esc(pack.controlMapping)} · Live roster-backed evidence showing the 6 real compliance &amp; MCP difficulties happening right now — solved with zero AI inside.</p>
+        </div>
+        <div class="flex-row no-print">
+          <a href="/api/export/audit-pack.json" class="btn btn-secondary btn-sm">↓ JSON Pack</a>
+          <a href="/api/export/csv" class="btn btn-secondary btn-sm">↓ CSV Trail</a>
+          <button class="btn btn-primary btn-sm" onclick="window.print()">Print PDF Pack</button>
+        </div>
+      </div>
+
+      <div class="kpi-grid">
+        <div class="kpi-card tilt-card" data-tilt-max="7">
+          <div class="kpi-label">Current-Ver Coverage</div>
+          <div class="kpi-value emerald">${ov.rosterCoverageRate}%</div>
+          <div class="kpi-hint">${ov.totalCertifiedCurrent}/${ov.totalRoster} assigned staff</div>
+        </div>
+        <div class="kpi-card tilt-card" data-tilt-max="7">
+          <div class="kpi-label">Outdated Signatures</div>
+          <div class="kpi-value" style="color:var(--amber)">${ov.totalOutdated}</div>
+          <div class="kpi-hint">Must re-sign new hash</div>
+        </div>
+        <div class="kpi-card tilt-card" data-tilt-max="7">
+          <div class="kpi-label">Pending (Missing)</div>
+          <div class="kpi-value" style="color:var(--rose)">${ov.totalPending}</div>
+          <div class="kpi-hint">Denominator gaps</div>
+        </div>
+        <div class="kpi-card tilt-card" data-tilt-max="7">
+          <div class="kpi-label">Speed-Run Flags</div>
+          <div class="kpi-value" style="color:#fdba74">${pack.flaggedSpeedRuns.length}</div>
+          <div class="kpi-hint">&lt;12s completion watch</div>
+        </div>
+        <div class="kpi-card tilt-card" data-tilt-max="7">
+          <div class="kpi-label">AI Risk / Spend</div>
+          <div class="kpi-value emerald">$0.00</div>
+          <div class="kpi-hint">100% deterministic</div>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="card-header">
+          <h2 class="card-title">Today's 6 Real-World Difficulties → How PolicyPass Solves Them</h2>
+          <span class="badge badge-claude">2025–2026 Research</span>
+        </div>
+        <div class="pain-grid">
+          ${pack.marketPainPoints.map((p) => `
+            <div class="pain-card tilt-card" data-tilt-max="4">
+              <span class="badge badge-mono">${esc(p.category)}</span>
+              <div class="pain-title">${esc(p.difficulty)}</div>
+              <div class="pain-problem"><strong>Difficulty Now:</strong> ${esc(p.problem)}</div>
+              <div class="pain-solution"><strong>PolicyPass Fix:</strong> ${esc(p.solution)}</div>
+            </div>
+          `).join('')}
+        </div>
+      </div>
+
+      <div class="card">
+        <h2 class="card-title mb-12">Policy-by-Policy Roster Gaps &amp; Auto-Generated Reminders</h2>
+        ${pack.assessments.map((a) => `
+          <div class="assessment-item" style="margin-bottom:14px">
+            <div class="assessment-top">
+              <div>
+                <h3 class="assessment-title">${esc(a.title)} <span class="badge badge-mono">v${a.version} · ${esc(a.policyVersionHash.slice(0, 8))}</span></h3>
+                <div class="gap-strip">
+                  <span class="badge badge-live">${a.stats.roster.certifiedCount} Certified</span>
+                  <span class="badge badge-outdated">${a.stats.roster.outdatedCount} Outdated</span>
+                  <span class="badge badge-fail">${a.stats.roster.failedCount} Failed</span>
+                  <span class="badge badge-pending">${a.stats.roster.pendingCount} Pending</span>
+                </div>
+              </div>
+              <div class="flex-row no-print">
+                <button class="btn btn-primary btn-sm" data-copy-rem="${esc(a.id)}">Copy Reminder Nudge</button>
+                <a href="/edit/${esc(a.id)}" class="btn btn-secondary btn-sm" data-nav="/edit/${esc(a.id)}">Open Roster</a>
+              </div>
+            </div>
+            <div class="reminder-box mt-12">${esc(a.reminderMessage)}</div>
+          </div>
+        `).join('')}
+      </div>
+
+      ${pack.flaggedSpeedRuns.length ? `
+        <div class="card">
+          <h2 class="card-title mb-12">⚡ Flagged Speed-Run Attempts (&lt;12 seconds)</h2>
+          <div class="table-wrap">
+            <table>
+              <thead><tr><th>Employee</th><th>Policy</th><th>Duration</th><th>Score</th><th>Receipt</th></tr></thead>
+              <tbody>
+                ${pack.flaggedSpeedRuns.map((f) => `
+                  <tr>
+                    <td><strong style="color:#fff">${esc(f.employeeName)}</strong><div class="text-sm text-muted">${esc(f.employeeEmail)}</div></td>
+                    <td>${esc(f.assessmentTitle)}</td>
+                    <td><span class="badge badge-flag">${f.durationSec}s</span></td>
+                    <td>${f.scorePercent}%</td>
+                    <td><a href="/verify/${esc(f.receiptId)}" class="mono" data-nav="/verify/${esc(f.receiptId)}">${esc(f.receiptId)}</a></td>
+                  </tr>
+                `).join('')}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      ` : ''}
+    `;
+
+    bind3DTilt(mainEl);
+    mainEl.querySelectorAll('[data-copy-rem]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const found = pack.assessments.find((x) => x.id === btn.getAttribute('data-copy-rem'));
+        if (found) copyText(found.reminderMessage, 'Slack/Email reminder nudge copied!');
+      });
+    });
+  } catch (err) {
+    mainEl.innerHTML = `<div class="error-box">Failed to load Audit Pack: ${esc(err.message)}</div>`;
+  }
+}
+
+// ==================== VIEW 6: CONNECT CLAUDE (MCP) ====================
 async function renderConnect() {
   stopPolling();
   renderTopbar('connect');
 
-  const overview = cachedOverview || (await api('/api/overview'));
+  const [overview, mcpInfo] = await Promise.all([
+    cachedOverview ? Promise.resolve(cachedOverview) : api('/api/overview'),
+    api('/api/mcp-info'),
+  ]);
   const mcpUrl = overview.mcpUrl;
   const desktopJson = JSON.stringify(
     { mcpServers: { policypass: { command: 'npx', args: ['-y', 'mcp-remote', mcpUrl] } } },
@@ -1021,6 +1268,7 @@ async function renderConnect() {
 
   const samplePrompt1 = `Here is our new Remote Work & Laptop Security Policy:\n"All laptops must use full-disk encryption and auto-lock after 5 minutes. Public Wi-Fi requires company VPN. Lost or stolen devices must be reported to #it-help within 1 hour."\n\nCreate a 3-question PolicyPass compliance quiz for Engineering with a 100% pass mark, due next Friday, and give me the live link.`;
   const samplePrompt2 = `Check my PolicyPass assessments and tell me who failed the Corporate Card & Expense Policy quiz and which question people miss the most.`;
+  const samplePrompt3 = `Run PolicyPass Gap Radar (get_overdue_roster) on the Corporate Card & Expense Policy and give me the ready-to-paste Slack reminder for pending and outdated staff.`;
 
   mainEl.innerHTML = `
     <div class="container-narrow">
@@ -1032,10 +1280,19 @@ async function renderConnect() {
       </div>
 
       <div class="card tilt-card" data-tilt-max="3">
-        <h2 class="card-title">1. Your Live MCP Endpoint URL</h2>
+        <div class="card-header">
+          <h2 class="card-title">1. Your Live MCP Endpoint URL</h2>
+          <span class="badge badge-live">Schema Hash: ${esc(mcpInfo.security?.toolSchemaHash || '')}</span>
+        </div>
         <div class="flex-row mt-12">
           <code class="mcp-url-pill" style="flex:1">${esc(mcpUrl)}</code>
           <button class="btn btn-primary btn-sm" id="btn-copy-mcp">Copy URL</button>
+        </div>
+        <div class="gap-strip mt-12">
+          <span class="badge badge-claude">${mcpInfo.security?.toolCount || 7} Lean Tools</span>
+          <span class="badge badge-mono">Max Name: ${mcpInfo.security?.maxToolNameLength || 21}/64 chars ✓</span>
+          <span class="badge badge-live">~${mcpInfo.security?.estimatedContextTokens || 1250} Context Tokens</span>
+          <span class="badge badge-human">0 AI Keys Inside</span>
         </div>
       </div>
 
@@ -1076,10 +1333,18 @@ async function renderConnect() {
           </div>
           <div style="font-size:13px">${esc(samplePrompt2)}</div>
         </div>
+        <div class="prompt-card">
+          <div class="flex-row mb-12">
+            <strong style="color:#fff">Prompt C — Roster Gap Radar &amp; Slack Reminder</strong>
+            <span class="spacer"></span>
+            <button class="btn btn-secondary btn-sm" id="copy-p3">Copy</button>
+          </div>
+          <div style="font-size:13px">${esc(samplePrompt3)}</div>
+        </div>
       </div>
 
       <div class="card">
-        <h2 class="card-title mb-12">Exposed MCP Tools (6 Real Actions)</h2>
+        <h2 class="card-title mb-12">Exposed MCP Tools (7 Lean, Audit-Safe Actions)</h2>
         <div class="table-wrap">
           <table>
             <thead><tr><th>Tool Name</th><th>What Claude Can Do</th></tr></thead>
@@ -1087,8 +1352,9 @@ async function renderConnect() {
               <tr><td class="mono" style="color:var(--cyan)">create_assessment</td><td>Turn any pasted policy/SOP/photo into a live quiz &amp; sign-off URL</td></tr>
               <tr><td class="mono" style="color:var(--cyan)">list_assessments</td><td>See all policies, live pass rates, due dates, and links</td></tr>
               <tr><td class="mono" style="color:var(--cyan)">get_assessment</td><td>Inspect full questions, answer keys, version hash, and attempts</td></tr>
-              <tr><td class="mono" style="color:var(--cyan)">update_assessment</td><td>Edit wording, pass mark, status, due date, or questions (bumps hash)</td></tr>
+              <tr><td class="mono" style="color:var(--cyan)">update_assessment</td><td>Edit wording, pass mark, status, due date, roster, or questions (bumps hash)</td></tr>
               <tr><td class="mono" style="color:var(--cyan)">get_compliance_report</td><td>Pull hardest questions, passed learners, and failed learners</td></tr>
+              <tr><td class="mono" style="color:var(--cyan)">get_overdue_roster</td><td>SOC 2 Gap Radar: list pending/outdated/failed staff + reminder nudge</td></tr>
               <tr><td class="mono" style="color:var(--cyan)">delete_assessment</td><td>Remove an assessment and its attempt history</td></tr>
             </tbody>
           </table>
@@ -1113,6 +1379,7 @@ async function renderConnect() {
   mainEl.querySelector('#btn-copy-json').addEventListener('click', () => copyText(desktopJson, 'Claude Desktop config copied!'));
   mainEl.querySelector('#copy-p1').addEventListener('click', () => copyText(samplePrompt1, 'Prompt copied!'));
   mainEl.querySelector('#copy-p2').addEventListener('click', () => copyText(samplePrompt2, 'Prompt copied!'));
+  mainEl.querySelector('#copy-p3').addEventListener('click', () => copyText(samplePrompt3, 'Prompt copied!'));
   mainEl.querySelector('#btn-reset-demo').addEventListener('click', async () => {
     if (!window.confirm('Reset workspace back to default sample data?')) return;
     await api('/api/reset-demo', { method: 'POST' });
@@ -1132,6 +1399,7 @@ function renderRoute() {
   }
 
   if (path === '/') return renderDashboard();
+  if (path === '/audit') return renderAudit();
   if (path === '/connect') return renderConnect();
   if (path.startsWith('/edit/')) return renderEditor(decodeURIComponent(path.slice(6)));
   if (path.startsWith('/q/')) return renderQuiz(decodeURIComponent(path.slice(3)));
