@@ -1,11 +1,34 @@
+import { init3DScene } from '/scene3d.js';
+
 const topbarEl = document.getElementById('topbar');
 const mainEl = document.getElementById('main-content');
 const toastRoot = document.getElementById('toast-root');
 
+init3DScene(document.getElementById('bg-3d-canvas'));
+
+const TOKEN_KEY = 'policypass_token';
 let pollTimer = null;
 let cachedOverview = null;
+let currentUser = null;
 let lastDashboardSignature = null;
 let editorDraft = null;
+
+function getToken() {
+  try { return localStorage.getItem(TOKEN_KEY) || ''; } catch { return ''; }
+}
+
+function setToken(token) {
+  try {
+    if (token) localStorage.setItem(TOKEN_KEY, token);
+    else localStorage.removeItem(TOKEN_KEY);
+  } catch {}
+}
+
+function exportUrl(basePath) {
+  const token = getToken();
+  if (!token) return basePath;
+  return `${basePath}${basePath.includes('?') ? '&' : '?'}token=${encodeURIComponent(token)}`;
+}
 
 function esc(str) {
   return String(str ?? '')
@@ -74,15 +97,48 @@ function navigate(path) {
 }
 
 async function api(url, options = {}) {
-  const res = await fetch(url, {
-    headers: { 'Content-Type': 'application/json', ...(options.headers || {}) },
-    ...options,
-  });
+  const token = getToken();
+  const headers = {
+    'Content-Type': 'application/json',
+    ...(token ? { Authorization: `Bearer ${token}` } : {}),
+    ...(options.headers || {}),
+  };
+  const res = await fetch(url, { ...options, headers });
   const data = await res.json().catch(() => ({}));
+  if (res.status === 401 && !url.startsWith('/api/auth/')) {
+    setToken('');
+    currentUser = null;
+    if (!['/login'].includes(window.location.pathname) && !window.location.pathname.startsWith('/q/') && !window.location.pathname.startsWith('/verify/')) {
+      window.history.replaceState({}, '', '/login');
+      renderLogin();
+    }
+  }
   if (!res.ok) {
     throw new Error(data.error || `Request failed (${res.status})`);
   }
   return data;
+}
+
+async function ensureAuthenticated() {
+  const token = getToken();
+  if (!token) {
+    currentUser = null;
+    return false;
+  }
+  if (currentUser) return true;
+  try {
+    const res = await fetch('/api/auth/me', {
+      headers: { Authorization: `Bearer ${token}` },
+    });
+    const data = await res.json();
+    if (data.authenticated) {
+      currentUser = data.user;
+      return true;
+    }
+  } catch {}
+  setToken('');
+  currentUser = null;
+  return false;
 }
 
 // ==================== INTERACTIVE 3D TILT + SPECULAR GLARE ====================
@@ -114,20 +170,36 @@ function bind3DTilt(root = document) {
 }
 
 function renderTopbar(active = 'dashboard', isPublicMinimal = false) {
+  if (active === 'login') {
+    topbarEl.innerHTML = `
+      <div class="topbar-inner">
+        <a href="/login" class="brand" data-nav="/login">
+          <span class="brand-mark">P</span>
+          <span>PolicyPass 3D</span>
+          <span class="brand-sub">Zero AI · Claude MCP</span>
+        </a>
+        <div class="nav-links">
+          <a href="/q/corporate-card-expense-policy" class="btn btn-ghost btn-sm" data-nav="/q/corporate-card-expense-policy">Try Public Quiz →</a>
+          <a href="/verify/RCPT-9A1B2C" class="btn btn-secondary btn-sm" data-nav="/verify/RCPT-9A1B2C">Verify Certificate</a>
+        </div>
+      </div>
+    `;
+    return;
+  }
+
   if (isPublicMinimal) {
     topbarEl.innerHTML = `
       <div class="topbar-inner">
         <a href="/" class="brand" data-nav="/">
           <span class="brand-mark">P</span>
-          <span>PolicyPass</span>
+          <span>PolicyPass 3D</span>
           <span class="brand-sub">Verified · Zero AI</span>
         </a>
         <div class="nav-links">
-          <a href="/" class="btn btn-secondary btn-sm" data-nav="/">← Dashboard</a>
+          <a href="${currentUser ? '/' : '/login'}" class="btn btn-secondary btn-sm" data-nav="${currentUser ? '/' : '/login'}">${currentUser ? '← Dashboard' : 'Admin Sign In'}</a>
         </div>
       </div>
     `;
-    bindNavLinks(topbarEl);
     return;
   }
 
@@ -135,18 +207,29 @@ function renderTopbar(active = 'dashboard', isPublicMinimal = false) {
     <div class="topbar-inner">
       <a href="/" class="brand" data-nav="/">
         <span class="brand-mark">P</span>
-        <span>PolicyPass</span>
-        <span class="brand-sub">Zero AI Inside · $0 AI Cost</span>
+        <span>PolicyPass 3D</span>
+        <span class="brand-sub">Zero AI · $0 Cost</span>
       </a>
       <nav class="nav-links">
         <a href="/" class="btn btn-ghost btn-sm ${active === 'dashboard' ? 'active' : ''}" data-nav="/">Dashboard</a>
         <a href="/audit" class="btn btn-ghost btn-sm ${active === 'audit' ? 'active' : ''}" data-nav="/audit">Audit &amp; Gaps</a>
-        <a href="/connect" class="btn btn-ghost btn-sm ${active === 'connect' ? 'active' : ''}" data-nav="/connect">Connect Claude (MCP)</a>
+        <a href="/connect" class="btn btn-ghost btn-sm ${active === 'connect' ? 'active' : ''}" data-nav="/connect">Connect Claude</a>
         <a href="/edit/new" class="btn btn-primary btn-sm" data-nav="/edit/new">+ New Quiz</a>
+        ${currentUser ? `
+          <span class="user-pill">● ${esc(currentUser.name)}</span>
+          <button class="btn btn-secondary btn-sm" id="btn-logout">Sign Out</button>
+        ` : ''}
       </nav>
     </div>
   `;
-  bindNavLinks(topbarEl);
+  topbarEl.querySelector('#btn-logout')?.addEventListener('click', async () => {
+    try { await api('/api/auth/logout', { method: 'POST' }); } catch {}
+    setToken('');
+    currentUser = null;
+    cachedOverview = null;
+    showToast('Signed out safely.', 'default');
+    navigate('/login');
+  });
 }
 
 // Single global delegated SPA link handler so clicks NEVER drop during re-renders
@@ -171,6 +254,111 @@ function statusBadge(status) {
 function originBadge(source) {
   if (source === 'claude_mcp') return `<span class="badge badge-claude">✦ Claude MCP</span>`;
   return `<span class="badge badge-human">Human Edited</span>`;
+}
+
+// ==================== VIEW 0: 3D SIGN-IN PAGE ====================
+function renderLogin() {
+  stopPolling();
+  renderTopbar('login');
+  mainEl.innerHTML = `
+    <div class="login-shell">
+      <div>
+        <div class="login-hero-badge"><span class="pulse-dot"></span><span>Real-Time 3D Vault · Zero AI Inside</span></div>
+        <h1 class="login-hero-title">Compliance Proofs,<br/>Powered by Claude.</h1>
+        <p class="login-hero-sub">
+          Your customer's Claude reads any policy PDF or photo via MCP. PolicyPass hosts live quizzes, blocks guessing, tracks roster version gaps, and mints SHA-256 certificates at <strong style="color:#fff">$0 AI cost</strong>.
+        </p>
+
+        <div class="stack-3d">
+          <div class="stack-layer stack-layer-3"></div>
+          <div class="stack-layer stack-layer-2"></div>
+          <div class="stack-layer stack-layer-1">
+            <div class="flex-row mb-12">
+              <span class="badge badge-live">● Certified v2</span>
+              <span class="badge badge-claude">✦ Claude MCP</span>
+              <span class="badge badge-mono">SHA-256 OK</span>
+            </div>
+            <div style="font-size:18px;font-weight:800;color:#fff;margin-bottom:6px">Corporate Card &amp; Expense Policy</div>
+            <div class="text-sm" style="color:#cbd5e1">4/8 current v2 · 1 outdated v1 auto-flagged · 2 pending on roster</div>
+            <div class="progress-wrap">
+              <div class="progress-bar"><div class="progress-fill" style="width:76%"></div></div>
+              <span class="mono text-sm" style="color:#67e8f9">76%</span>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div class="login-card tilt-card" data-tilt-max="4">
+        <div class="flex-row mb-12">
+          <span class="brand-mark" style="width:32px;height:32px;font-size:15px">P</span>
+          <div>
+            <h2 style="margin:0;font-size:20px;font-weight:800;color:#fff">Sign in to PolicyPass</h2>
+            <div class="text-sm text-muted">Admin &amp; Compliance Workspace</div>
+          </div>
+        </div>
+
+        <div id="login-error"></div>
+
+        <form id="login-form">
+          <div class="field">
+            <label for="login-email">Work Email</label>
+            <input id="login-email" type="email" class="input" required autocomplete="email" placeholder="founder@policypass.app" value="founder@policypass.app" />
+          </div>
+          <div class="field">
+            <label for="login-password">Password</label>
+            <input id="login-password" type="password" class="input" required autocomplete="current-password" placeholder="Enter password" value="demo1234" />
+          </div>
+          <button type="submit" class="btn btn-primary btn-lg" style="width:100%" id="login-submit">
+            Enter 3D Vault →
+          </button>
+        </form>
+
+        <div class="demo-cred-box">
+          <div class="flex-row" style="justify-content:space-between;margin-bottom:4px">
+            <strong style="color:#fff">Reviewer Demo Login</strong>
+            <button type="button" class="btn btn-ghost btn-sm" id="fill-demo-btn" style="padding:2px 8px">Auto-fill</button>
+          </div>
+          <div>Email: <code>founder@policypass.app</code></div>
+          <div>Password: <code>demo1234</code></div>
+          <div class="text-muted" style="margin-top:6px;font-size:11.5px">Public quiz links (<code>/q/...</code>), certificates (<code>/verify/...</code>), and MCP (<code>/mcp</code>) stay open with no login wall.</div>
+        </div>
+      </div>
+    </div>
+  `;
+
+  bind3DTilt(mainEl);
+
+  mainEl.querySelector('#fill-demo-btn').addEventListener('click', () => {
+    mainEl.querySelector('#login-email').value = 'founder@policypass.app';
+    mainEl.querySelector('#login-password').value = 'demo1234';
+    showToast('Demo credentials filled!', 'default');
+  });
+
+  mainEl.querySelector('#login-form').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const email = mainEl.querySelector('#login-email').value.trim();
+    const password = mainEl.querySelector('#login-password').value;
+    const btn = mainEl.querySelector('#login-submit');
+    const errEl = mainEl.querySelector('#login-error');
+    errEl.innerHTML = '';
+    btn.disabled = true;
+    btn.textContent = 'Verifying…';
+
+    try {
+      const data = await api('/api/auth/login', {
+        method: 'POST',
+        body: JSON.stringify({ email, password }),
+      });
+      setToken(data.token);
+      currentUser = data.user;
+      showToast(`Welcome back, ${data.user.name}!`, 'success');
+      navigate('/');
+    } catch (err) {
+      errEl.innerHTML = `<div class="error-box">${esc(err.message)}</div>`;
+      btn.disabled = false;
+      btn.textContent = 'Enter 3D Vault →';
+    }
+  });
 }
 
 // ==================== VIEW 1: 3D DASHBOARD ====================
@@ -209,7 +397,7 @@ async function renderDashboard() {
             <p class="page-subtitle">Claude reads your docs &amp; writes quizzes via MCP. PolicyPass hosts, grades deterministically, and issues holographic SHA-256 certificates.</p>
           </div>
           <div class="flex-row">
-            <a href="/api/export/csv" class="btn btn-secondary btn-sm">↓ Export CSV</a>
+            <a href="${esc(exportUrl('/api/export/csv'))}" class="btn btn-secondary btn-sm">↓ Export CSV</a>
             <a href="/connect" class="btn btn-primary btn-sm" data-nav="/connect">Connect Claude</a>
           </div>
         </div>
@@ -323,7 +511,7 @@ async function renderDashboard() {
                       <button class="btn btn-secondary btn-sm" data-copy="${esc(shareUrl)}">Copy Link</button>
                       <button class="btn btn-secondary btn-sm" data-nudge="${esc(a.id)}">Copy Reminder</button>
                       <a href="/edit/${esc(a.id)}" class="btn btn-secondary btn-sm" data-nav="/edit/${esc(a.id)}">Edit &amp; Roster</a>
-                      <a href="/api/export/csv?assessment=${encodeURIComponent(a.id)}" class="btn btn-ghost btn-sm">CSV</a>
+                      <a href="${esc(exportUrl(`/api/export/csv?assessment=${encodeURIComponent(a.id)}`))}" class="btn btn-ghost btn-sm">CSV</a>
                     </div>
                   </article>
                 `;
@@ -649,7 +837,7 @@ function paintEditor(isNew) {
           <div class="card tilt-card" data-tilt-max="4">
             <div class="card-header">
               <h2 class="card-title">Live Analytics</h2>
-              <a href="/api/export/csv?assessment=${encodeURIComponent(a.id)}" class="btn btn-secondary btn-sm">CSV</a>
+              <a href="${esc(exportUrl(`/api/export/csv?assessment=${encodeURIComponent(a.id)}`))}" class="btn btn-secondary btn-sm">CSV</a>
             </div>
             <div class="grid-2 mb-12">
               <div style="background:rgba(5,8,20,0.55);padding:12px;border-radius:10px;border:1px solid var(--border)">
@@ -1140,8 +1328,8 @@ async function renderAudit() {
           <p class="page-subtitle">${esc(pack.controlMapping)} · Live roster-backed evidence showing the 6 real compliance &amp; MCP difficulties happening right now — solved with zero AI inside.</p>
         </div>
         <div class="flex-row no-print">
-          <a href="/api/export/audit-pack.json" class="btn btn-secondary btn-sm">↓ JSON Pack</a>
-          <a href="/api/export/csv" class="btn btn-secondary btn-sm">↓ CSV Trail</a>
+          <a href="${esc(exportUrl('/api/export/audit-pack.json'))}" class="btn btn-secondary btn-sm">↓ JSON Pack</a>
+          <a href="${esc(exportUrl('/api/export/csv'))}" class="btn btn-secondary btn-sm">↓ CSV Trail</a>
           <button class="btn btn-primary btn-sm" onclick="window.print()">Print PDF Pack</button>
         </div>
       </div>
@@ -1389,9 +1577,28 @@ async function renderConnect() {
 }
 
 // ==================== ROUTER ====================
-function renderRoute() {
+async function renderRoute() {
   const path = window.location.pathname.replace(/\/+$/, '') || '/';
   const params = new URLSearchParams(window.location.search);
+
+  // Public routes (no login wall — matches Volopay PDF!)
+  if (path.startsWith('/q/')) return renderQuiz(decodeURIComponent(path.slice(3)));
+  if (path.startsWith('/verify/')) return renderVerify(decodeURIComponent(path.slice(8)));
+  if (path === '/login') {
+    const ok = await ensureAuthenticated();
+    if (ok) {
+      window.history.replaceState({}, '', '/');
+      return renderDashboard();
+    }
+    return renderLogin();
+  }
+
+  // Protected admin workspace routes
+  const authed = await ensureAuthenticated();
+  if (!authed) {
+    window.history.replaceState({}, '', '/login');
+    return renderLogin();
+  }
 
   if (path === '/' && params.get('edit')) {
     navigate(`/edit/${encodeURIComponent(params.get('edit'))}`);
@@ -1402,8 +1609,6 @@ function renderRoute() {
   if (path === '/audit') return renderAudit();
   if (path === '/connect') return renderConnect();
   if (path.startsWith('/edit/')) return renderEditor(decodeURIComponent(path.slice(6)));
-  if (path.startsWith('/q/')) return renderQuiz(decodeURIComponent(path.slice(3)));
-  if (path.startsWith('/verify/')) return renderVerify(decodeURIComponent(path.slice(8)));
   return renderDashboard();
 }
 

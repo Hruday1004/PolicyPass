@@ -139,12 +139,36 @@ async function main() {
   }
   console.log('✓ Version-drift detection OK (reviewer auto-flipped to OUTDATED on v2!)');
 
-  // 11. Audit Pack API check
-  const pack = await (await fetch(`${BASE_URL}/api/audit-pack`)).json();
+  // 11. Real Auth Gate + Audit Pack API check
+  const unauthRes = await fetch(`${BASE_URL}/api/audit-pack`);
+  if (unauthRes.status !== 401) {
+    throw new Error(`Expected 401 without auth on /api/audit-pack, got ${unauthRes.status}`);
+  }
+  const badLogin = await fetch(`${BASE_URL}/api/auth/login`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ email: 'founder@policypass.app', password: 'wrong' }),
+  });
+  if (badLogin.status !== 401) {
+    throw new Error(`Expected 401 on wrong password, got ${badLogin.status}`);
+  }
+  const loginData = await (
+    await fetch(`${BASE_URL}/api/auth/login`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ email: 'founder@policypass.app', password: 'demo1234' }),
+    })
+  ).json();
+  if (!loginData.token) throw new Error('Login did not return token!');
+  const pack = await (
+    await fetch(`${BASE_URL}/api/audit-pack`, {
+      headers: { Authorization: `Bearer ${loginData.token}` },
+    })
+  ).json();
   if (!Array.isArray(pack.marketPainPoints) || pack.marketPainPoints.length < 6) {
     throw new Error('Audit pack missing marketPainPoints!');
   }
-  console.log(`✓ /api/audit-pack OK (${pack.marketPainPoints.length} real-world pain points included)`);
+  console.log(`✓ Auth gate + /api/audit-pack OK (401 unauth, 200 w/ token, ${pack.marketPainPoints.length} pain points)`);
 
   // 12. Clean up smoke test
   await client.callTool({ name: 'delete_assessment', arguments: { idOrSlug: created.id } });

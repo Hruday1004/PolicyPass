@@ -1,5 +1,6 @@
 import express from 'express';
 import cors from 'cors';
+import crypto from 'node:crypto';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
@@ -28,6 +29,52 @@ const __dirname = path.dirname(__filename);
 const PUBLIC_DIR = path.resolve(__dirname, '../public');
 
 initStore();
+
+// ==================== ZERO-AI SESSION AUTH (Demo Founder Login) ====================
+const DEMO_USER = {
+  email: (process.env.DEMO_EMAIL || 'founder@policypass.app').toLowerCase(),
+  name: 'Founder Admin',
+  role: 'Owner · Workspace Admin',
+  org: 'Acme FinTech',
+};
+const DEMO_PASS_SALT = 'policypass-zero-ai-salt-v1';
+const DEMO_PASS_HASH = crypto
+  .createHash('sha256')
+  .update(`${DEMO_PASS_SALT}:${process.env.DEMO_PASSWORD || 'demo1234'}`)
+  .digest('hex');
+
+const sessions = new Map();
+
+function verifyPassword(input) {
+  const candidate = crypto
+    .createHash('sha256')
+    .update(`${DEMO_PASS_SALT}:${String(input || '')}`)
+    .digest('hex');
+  return crypto.timingSafeEqual(Buffer.from(candidate, 'hex'), Buffer.from(DEMO_PASS_HASH, 'hex'));
+}
+
+function getSessionFromReq(req) {
+  const auth = String(req.headers.authorization || '');
+  let token = auth.startsWith('Bearer ') ? auth.slice(7).trim() : '';
+  if (!token && req.query?.token) token = String(req.query.token).trim();
+  if (!token) return null;
+  const session = sessions.get(token);
+  if (!session) return null;
+  if (Date.now() > session.expiresAt) {
+    sessions.delete(token);
+    return null;
+  }
+  return { token, ...session };
+}
+
+function requireAuth(req, res, next) {
+  const session = getSessionFromReq(req);
+  if (!session) {
+    return res.status(401).json({ error: 'Authentication required. Please sign in.' });
+  }
+  req.user = session.user;
+  next();
+}
 
 const app = express();
 app.set('trust proxy', true);
@@ -76,8 +123,41 @@ app.delete('/mcp', (_req, res) => {
   });
 });
 
+// ==================== AUTH ROUTES (Zero-AI Local Sessions) ====================
+app.post('/api/auth/login', (req, res) => {
+  const email = String(req.body?.email || '').trim().toLowerCase();
+  const password = String(req.body?.password || '');
+
+  if (email !== DEMO_USER.email || !verifyPassword(password)) {
+    return res.status(401).json({
+      error: 'Invalid email or password. Use demo credentials: founder@policypass.app / demo1234',
+    });
+  }
+
+  const token = crypto.randomBytes(24).toString('hex');
+  sessions.set(token, {
+    user: DEMO_USER,
+    createdAt: Date.now(),
+    expiresAt: Date.now() + 1000 * 60 * 60 * 24 * 7,
+  });
+
+  res.json({ token, user: DEMO_USER });
+});
+
+app.get('/api/auth/me', (req, res) => {
+  const session = getSessionFromReq(req);
+  if (!session) return res.json({ authenticated: false, user: null });
+  res.json({ authenticated: true, user: session.user });
+});
+
+app.post('/api/auth/logout', (req, res) => {
+  const session = getSessionFromReq(req);
+  if (session) sessions.delete(session.token);
+  res.json({ ok: true });
+});
+
 // ==================== REST API (Dashboard & Public Quiz) ====================
-app.get('/api/overview', (req, res) => {
+app.get('/api/overview', requireAuth, (req, res) => {
   const baseUrl = resolveBaseUrl(req);
   res.json({
     ...getWorkspaceOverview(),
@@ -88,33 +168,33 @@ app.get('/api/overview', (req, res) => {
   });
 });
 
-app.get('/api/assessments', (_req, res) => {
+app.get('/api/assessments', requireAuth, (_req, res) => {
   res.json({ assessments: listAssessments() });
 });
 
-app.get('/api/assessments/:idOrSlug', (req, res) => {
+app.get('/api/assessments/:idOrSlug', requireAuth, (req, res) => {
   const found = getAssessmentByIdOrSlug(req.params.idOrSlug);
   if (!found) return res.status(404).json({ error: 'Assessment not found.' });
   res.json({ assessment: found });
 });
 
-app.get('/api/assessments/:idOrSlug/report', (req, res) => {
+app.get('/api/assessments/:idOrSlug/report', requireAuth, (req, res) => {
   const report = getComplianceReport(req.params.idOrSlug);
   if (!report) return res.status(404).json({ error: 'Assessment not found.' });
   res.json({ report });
 });
 
-app.get('/api/assessments/:idOrSlug/overdue', (req, res) => {
+app.get('/api/assessments/:idOrSlug/overdue', requireAuth, (req, res) => {
   const overdue = getOverdueRoster(req.params.idOrSlug, resolveBaseUrl(req));
   if (!overdue) return res.status(404).json({ error: 'Assessment not found.' });
   res.json({ overdue });
 });
 
-app.get('/api/audit-pack', (req, res) => {
+app.get('/api/audit-pack', requireAuth, (req, res) => {
   res.json(getAuditPack(resolveBaseUrl(req)));
 });
 
-app.get('/api/export/audit-pack.json', (req, res) => {
+app.get('/api/export/audit-pack.json', requireAuth, (req, res) => {
   const pack = getAuditPack(resolveBaseUrl(req));
   res.setHeader('Content-Type', 'application/json; charset=utf-8');
   res.setHeader('Content-Disposition', 'attachment; filename="policypass-soc2-audit-pack.json"');
@@ -125,7 +205,7 @@ app.get('/api/mcp-info', (req, res) => {
   res.json(getMcpInfoPayload(req));
 });
 
-app.post('/api/assessments', (req, res) => {
+app.post('/api/assessments', requireAuth, (req, res) => {
   try {
     const created = createAssessment(req.body, { source: 'web_ui' });
     res.status(201).json({ assessment: created });
@@ -134,7 +214,7 @@ app.post('/api/assessments', (req, res) => {
   }
 });
 
-app.put('/api/assessments/:idOrSlug', (req, res) => {
+app.put('/api/assessments/:idOrSlug', requireAuth, (req, res) => {
   try {
     const updated = updateAssessment(req.params.idOrSlug, req.body, { source: 'web_ui' });
     if (!updated) return res.status(404).json({ error: 'Assessment not found.' });
@@ -144,7 +224,7 @@ app.put('/api/assessments/:idOrSlug', (req, res) => {
   }
 });
 
-app.patch('/api/assessments/:idOrSlug', (req, res) => {
+app.patch('/api/assessments/:idOrSlug', requireAuth, (req, res) => {
   try {
     const updated = updateAssessment(req.params.idOrSlug, req.body, { source: 'web_ui' });
     if (!updated) return res.status(404).json({ error: 'Assessment not found.' });
@@ -154,7 +234,7 @@ app.patch('/api/assessments/:idOrSlug', (req, res) => {
   }
 });
 
-app.delete('/api/assessments/:idOrSlug', (req, res) => {
+app.delete('/api/assessments/:idOrSlug', requireAuth, (req, res) => {
   const removed = deleteAssessment(req.params.idOrSlug);
   if (!removed) return res.status(404).json({ error: 'Assessment not found.' });
   res.json({ deleted: true, id: removed.id });
@@ -185,7 +265,7 @@ app.get('/api/verify/:receiptId', (req, res) => {
 });
 
 // Live MCP activity log
-app.get('/api/mcp-logs', (req, res) => {
+app.get('/api/mcp-logs', requireAuth, (req, res) => {
   const limit = Math.min(50, Math.max(1, Number(req.query.limit || 25)));
   res.json({
     mcpUrl: `${resolveBaseUrl(req)}/mcp`,
@@ -194,7 +274,7 @@ app.get('/api/mcp-logs', (req, res) => {
 });
 
 // CSV Audit Export
-app.get('/api/export/csv', (req, res) => {
+app.get('/api/export/csv', requireAuth, (req, res) => {
   const idOrSlug = req.query.assessment ? String(req.query.assessment) : null;
   const csv = exportAuditCsv(idOrSlug);
   const fileName = idOrSlug ? `policypass-${idOrSlug}-audit.csv` : 'policypass-full-audit.csv';
@@ -204,7 +284,7 @@ app.get('/api/export/csv', (req, res) => {
 });
 
 // Reset demo data (handy for reviewers after testing)
-app.post('/api/reset-demo', (_req, res) => {
+app.post('/api/reset-demo', requireAuth, (_req, res) => {
   res.json({ reset: true, overview: resetDemoData() });
 });
 
@@ -215,7 +295,7 @@ const sendSpa = (_req, res) => {
 
 app.use(express.static(PUBLIC_DIR));
 
-app.get(['/', '/audit', '/connect', '/q/:slug', '/verify/:receiptId', '/edit/:id'], sendSpa);
+app.get(['/', '/login', '/audit', '/connect', '/q/:slug', '/verify/:receiptId', '/edit/:id'], sendSpa);
 
 // Express 5 catch-all fallback for non-API routes
 app.use((req, res) => {

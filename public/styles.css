@@ -1214,6 +1214,168 @@ pre.code-block {
   border-color: rgba(251, 146, 60, 0.45);
 }
 
+/* ==================== LIVE 3D CANVAS & SIGN-IN PAGE ==================== */
+.bg-3d-canvas {
+  position: fixed;
+  inset: 0;
+  z-index: 0;
+  pointer-events: none;
+  opacity: 0.92;
+}
+
+.login-shell {
+  min-height: calc(100vh - 76px);
+  display: grid;
+  grid-template-columns: minmax(0, 1.12fr) minmax(0, 440px);
+  gap: 44px;
+  align-items: center;
+  padding: 28px 0 48px;
+}
+
+@media (max-width: 940px) {
+  .login-shell {
+    grid-template-columns: 1fr;
+    gap: 28px;
+    padding-top: 12px;
+  }
+}
+
+.login-hero-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 13px;
+  border-radius: 999px;
+  background: rgba(16, 185, 129, 0.14);
+  border: 1px solid var(--emerald-border);
+  color: var(--emerald);
+  font-size: 12px;
+  font-weight: 700;
+  margin-bottom: 16px;
+  box-shadow: 0 0 24px rgba(16, 185, 129, 0.25);
+}
+
+.login-hero-title {
+  margin: 0;
+  font-size: clamp(32px, 4.4vw, 52px);
+  line-height: 1.06;
+  font-weight: 900;
+  letter-spacing: -0.035em;
+  background: linear-gradient(125deg, #ffffff 8%, #c7d2fe 48%, #67e8f9 86%);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+}
+
+.login-hero-sub {
+  margin: 14px 0 26px;
+  font-size: 15.5px;
+  color: #cbd5e1;
+  max-width: 540px;
+  line-height: 1.6;
+}
+
+/* Dramatic 3D Perspective Floating Card Stack */
+.stack-3d {
+  position: relative;
+  height: 196px;
+  max-width: 470px;
+  perspective: 1100px;
+  margin-top: 12px;
+}
+
+.stack-layer {
+  position: absolute;
+  inset: 0;
+  border-radius: 18px;
+  padding: 18px 20px;
+  border: 1px solid rgba(129, 140, 248, 0.42);
+  backdrop-filter: blur(18px);
+  transition: transform 0.35s ease;
+}
+
+.stack-layer-3 {
+  background: linear-gradient(135deg, rgba(88, 28, 135, 0.45), rgba(15, 23, 46, 0.7));
+  transform: rotateY(16deg) rotateX(10deg) translate3d(28px, 26px, -60px);
+  opacity: 0.6;
+}
+
+.stack-layer-2 {
+  background: linear-gradient(135deg, rgba(14, 116, 144, 0.42), rgba(15, 23, 46, 0.78));
+  transform: rotateY(16deg) rotateX(10deg) translate3d(14px, 13px, -30px);
+  opacity: 0.82;
+}
+
+.stack-layer-1 {
+  background: linear-gradient(135deg, rgba(22, 31, 68, 0.88), rgba(10, 26, 48, 0.9));
+  transform: rotateY(16deg) rotateX(10deg) translate3d(0, 0, 0);
+  box-shadow:
+    0 28px 60px -18px rgba(0, 0, 0, 0.85),
+    0 0 38px -12px rgba(34, 211, 238, 0.42),
+    0 1px 0 rgba(255, 255, 255, 0.22) inset;
+  animation: floatCard3D 6s ease-in-out infinite;
+}
+
+.stack-3d:hover .stack-layer-1 {
+  transform: rotateY(6deg) rotateX(4deg) translate3d(0, -6px, 24px);
+}
+
+@keyframes floatCard3D {
+  0%, 100% { transform: rotateY(15deg) rotateX(9deg) translate3d(0, 0, 0); }
+  50% { transform: rotateY(11deg) rotateX(6deg) translate3d(0, -8px, 14px); }
+}
+
+.login-card {
+  background: linear-gradient(155deg, rgba(17, 25, 52, 0.86), rgba(9, 14, 32, 0.9));
+  backdrop-filter: blur(26px) saturate(150%);
+  -webkit-backdrop-filter: blur(26px) saturate(150%);
+  border: 1.5px solid rgba(129, 140, 248, 0.42);
+  border-radius: 24px;
+  padding: 32px;
+  box-shadow:
+    0 34px 70px -18px rgba(0, 0, 0, 0.9),
+    0 0 55px -20px rgba(99, 102, 241, 0.55),
+    0 1px 0 rgba(255, 255, 255, 0.22) inset;
+  animation: cardPop3D 0.45s cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+
+@keyframes cardPop3D {
+  from { opacity: 0; transform: perspective(900px) rotateX(10deg) translateY(18px) scale(0.96); }
+  to { opacity: 1; transform: perspective(900px) rotateX(0deg) translateY(0) scale(1); }
+}
+
+.demo-cred-box {
+  background: rgba(5, 8, 20, 0.72);
+  border: 1px dashed rgba(34, 211, 238, 0.45);
+  border-radius: 12px;
+  padding: 12px 14px;
+  margin-top: 16px;
+  font-size: 12.5px;
+  color: var(--ink-secondary);
+}
+
+.demo-cred-box code {
+  color: #67e8f9;
+  font-weight: 700;
+}
+
+.user-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 4px 10px;
+  border-radius: 999px;
+  background: rgba(99, 102, 241, 0.14);
+  border: 1px solid rgba(129, 140, 248, 0.3);
+  font-size: 12px;
+  color: #e0e7ff;
+  font-weight: 600;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .stack-layer-1, .login-card { animation: none !important; }
+}
+
 @media (prefers-reduced-motion: reduce) {
   .orb, .grid-floor, .cube-3d, .certificate::before, .pulse-dot {
     animation: none !important;
