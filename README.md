@@ -1,5 +1,18 @@
-# PolicyPass — Zero-AI Compliance Vault Powered by Claude MCP
+<div align="center">
 
+<img src="docs/images/hero-banner.svg" alt="PolicyPass — Zero-AI Compliance Vault Powered by Claude MCP" width="100%" />
+
+<br/><br/>
+
+[![Live Demo](https://img.shields.io/badge/Live%20App-policypass.onrender.com-10B981?style=for-the-badge&logo=render&logoColor=white)](https://policypass.onrender.com)
+![Node.js](https://img.shields.io/badge/Node.js-0F172A?style=for-the-badge&logo=nodedotjs&logoColor=4ADE80)
+![MCP](https://img.shields.io/badge/Claude%20MCP-0F172A?style=for-the-badge&logo=anthropic&logoColor=D97757)
+![Docker](https://img.shields.io/badge/Docker-0F172A?style=for-the-badge&logo=docker&logoColor=38BDF8)
+![MIT](https://img.shields.io/badge/License-MIT-0F172A?style=for-the-badge)
+
+</div>
+
+---
 > **Build a business that runs on Claude, with zero AI inside it.**  
 > Turn any company policy, SOP, or safety document into a live compliance quiz, roster gap radar, and cryptographically verified SHA-256 sign-off certificate — powered entirely by the customer's own Claude plan via **Model Context Protocol (MCP)**.
 
@@ -19,6 +32,9 @@
 ---
 
 ## How It Works
+
+<img src="docs/images/architecture.svg" alt="PolicyPass Zero-AI MCP Architecture" width="100%" />
+
 
 ```text
 1. Customer pastes policy text / PDF / photo into Claude
