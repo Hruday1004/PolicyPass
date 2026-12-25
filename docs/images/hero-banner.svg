@@ -1,0 +1,46 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 280" width="1200" height="280" role="img" aria-label="PolicyPass - Zero-AI Compliance Vault Powered by Claude MCP">
+  <defs>
+    <linearGradient id="bg" x1="0%" y1="0%" x2="100%" y2="100%"><stop offset="0%" stop-color="#060B14"/><stop offset="55%" stop-color="#0C1425"/><stop offset="100%" stop-color="#0F172A"/></linearGradient>
+    <radialGradient id="g1" cx="16%" cy="24%" r="52%"><stop offset="0%" stop-color="#10B981" stop-opacity="0.28"/><stop offset="100%" stop-color="#10B981" stop-opacity="0"/></radialGradient>
+    <radialGradient id="g2" cx="84%" cy="74%" r="48%"><stop offset="0%" stop-color="#6366F1" stop-opacity="0.26"/><stop offset="100%" stop-color="#6366F1" stop-opacity="0"/></radialGradient>
+    <linearGradient id="bar" x1="0%" y1="0%" x2="100%" y2="0%"><stop offset="0%" stop-color="#10B981"/><stop offset="55%" stop-color="#22D3EE"/><stop offset="100%" stop-color="#6366F1"/></linearGradient>
+    <pattern id="grid" width="36" height="36" patternUnits="userSpaceOnUse"><path d="M 36 0 L 0 0 0 36" fill="none" stroke="#94A3B8" stroke-opacity="0.06"/></pattern>
+    <clipPath id="clip"><rect width="1200" height="280" rx="18"/></clipPath>
+  </defs>
+  <g clip-path="url(#clip)">
+    <rect width="1200" height="280" fill="url(#bg)"/>
+    <rect width="1200" height="280" fill="url(#grid)"/>
+    <rect width="1200" height="280" fill="url(#g1)"/>
+    <rect width="1200" height="280" fill="url(#g2)"/>
+    <rect width="1200" height="3" fill="url(#bar)"/>
+
+    <!-- Eyebrow -->
+    <g transform="translate(60, 44)">
+      <rect width="292" height="28" rx="14" fill="#10B981" fill-opacity="0.12" stroke="#34D399" stroke-opacity="0.4"/>
+      <circle cx="16" cy="14" r="4" fill="#34D399"/>
+      <text x="29" y="18" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="11.5" font-weight="700" letter-spacing="1" fill="#6EE7B7">ZERO-AI VAULT · CLAUDE MCP SERVER</text>
+    </g>
+
+    <text x="60" y="128" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="52" font-weight="800" letter-spacing="-1.2" fill="#F8FAFC">PolicyPass</text>
+    <text x="60" y="164" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="18.5" fill="#CBD5E1">Compliance Quiz, Gap Radar &amp; SHA-256 Sign-Off Certificates</text>
+
+    <g transform="translate(60, 200)" font-family="ui-monospace, Menlo, monospace" font-size="12" fill="#E2E8F0">
+      <rect x="0" width="98" height="30" rx="8" fill="#1E293B" stroke="#334155"/><text x="49" y="19" text-anchor="middle">Node.js</text>
+      <rect x="110" width="112" height="30" rx="8" fill="#1E293B" stroke="#334155"/><text x="166" y="19" text-anchor="middle">7 MCP Tools</text>
+      <rect x="234" width="132" height="30" rx="8" fill="#1E293B" stroke="#334155"/><text x="300" y="19" text-anchor="middle">SHA-256 Proof</text>
+      <rect x="378" width="98" height="30" rx="8" fill="#1E293B" stroke="#334155"/><text x="427" y="19" text-anchor="middle">Docker</text>
+    </g>
+
+    <!-- Right cryptographic receipt card -->
+    <g transform="translate(792, 48)">
+      <rect width="348" height="184" rx="14" fill="#0B1120" fill-opacity="0.9" stroke="#334155"/>
+      <text x="22" y="34" font-family="ui-monospace, Menlo, monospace" font-size="11.5" font-weight="700" fill="#6EE7B7">✓ VERIFIED RECEIPT</text>
+      <line x1="22" y1="48" x2="326" y2="48" stroke="#1E293B"/>
+      <text x="22" y="76" font-family="ui-monospace, Menlo, monospace" font-size="12" fill="#94A3B8">aiInsideApp  <tspan fill="#34D399">false ($0.00 AI cost)</tspan></text>
+      <text x="22" y="102" font-family="ui-monospace, Menlo, monospace" font-size="12" fill="#94A3B8">mcpEndpoint  <tspan fill="#E2E8F0">POST /mcp (7 tools)</tspan></text>
+      <text x="22" y="128" font-family="ui-monospace, Menlo, monospace" font-size="12" fill="#94A3B8">integrity    <tspan fill="#A5B4FC">SHA-256 deterministic</tspan></text>
+      <text x="22" y="154" font-family="ui-monospace, Menlo, monospace" font-size="12" fill="#94A3B8">concurrency  <tspan fill="#E2E8F0">100/100 in 78ms</tspan></text>
+    </g>
+  </g>
+  <rect x="0.5" y="0.5" width="1199" height="279" rx="17.5" fill="none" stroke="#1E293B"/>
+</svg>
