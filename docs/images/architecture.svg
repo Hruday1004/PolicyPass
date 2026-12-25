@@ -1,0 +1,49 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 230" width="1200" height="230" role="img" aria-label="PolicyPass Architecture Flow">
+  <defs><marker id="arr" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M 0 0 L 10 5 L 0 10 z" fill="#34D399"/></marker></defs>
+  <rect width="1200" height="230" rx="16" fill="#0B1120" stroke="#1E293B"/>
+  <text x="44" y="38" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="17" font-weight="700" fill="#F8FAFC">Zero-AI MCP Architecture &amp; Audit Flow</text>
+
+  <g transform="translate(44, 62)">
+    <rect width="194" height="130" rx="12" fill="#1E293B" stroke="#6366F1"/>
+    <text x="18" y="28" font-family="ui-monospace, monospace" font-size="10.5" font-weight="700" fill="#A5B4FC">01 · CUSTOMER AI</text>
+    <text x="18" y="56" font-family="-apple-system, sans-serif" font-size="14" font-weight="700" fill="#F8FAFC">Claude Client</text>
+    <text x="18" y="78" font-family="-apple-system, sans-serif" font-size="11.8" fill="#CBD5E1">Reads policy PDF / SOP</text>
+    <text x="18" y="96" font-family="-apple-system, sans-serif" font-size="11.8" fill="#CBD5E1">&amp; drafts quiz questions</text>
+  </g>
+  <line x1="238" y1="127" x2="270" y2="127" stroke="#34D399" stroke-width="2" marker-end="url(#arr)"/>
+
+  <g transform="translate(274, 62)">
+    <rect width="194" height="130" rx="12" fill="#1E293B" stroke="#22D3EE"/>
+    <text x="18" y="28" font-family="ui-monospace, monospace" font-size="10.5" font-weight="700" fill="#67E8F9">02 · MCP SERVER</text>
+    <text x="18" y="56" font-family="-apple-system, sans-serif" font-size="14" font-weight="700" fill="#F8FAFC">POST /mcp</text>
+    <text x="18" y="78" font-family="-apple-system, sans-serif" font-size="11.8" fill="#CBD5E1">7 lean tools + live</text>
+    <text x="18" y="96" font-family="-apple-system, sans-serif" font-size="11.8" fill="#CBD5E1">toolSchemaHash proof</text>
+  </g>
+  <line x1="468" y1="127" x2="500" y2="127" stroke="#34D399" stroke-width="2" marker-end="url(#arr)"/>
+
+  <g transform="translate(504, 62)">
+    <rect width="194" height="130" rx="12" fill="#1E293B" stroke="#F59E0B"/>
+    <text x="18" y="28" font-family="ui-monospace, monospace" font-size="10.5" font-weight="700" fill="#FCD34D">03 · REVIEW</text>
+    <text x="18" y="56" font-family="-apple-system, sans-serif" font-size="14" font-weight="700" fill="#F8FAFC">Vault &amp; Gap Radar</text>
+    <text x="18" y="78" font-family="-apple-system, sans-serif" font-size="11.8" fill="#CBD5E1">Version drift alerts &amp;</text>
+    <text x="18" y="96" font-family="-apple-system, sans-serif" font-size="11.8" fill="#CBD5E1">roster reconciliation</text>
+  </g>
+  <line x1="698" y1="127" x2="730" y2="127" stroke="#34D399" stroke-width="2" marker-end="url(#arr)"/>
+
+  <g transform="translate(734, 62)">
+    <rect width="194" height="130" rx="12" fill="#1E293B" stroke="#38BDF8"/>
+    <text x="18" y="28" font-family="ui-monospace, monospace" font-size="10.5" font-weight="700" fill="#7DD3FC">04 · GRADING</text>
+    <text x="18" y="56" font-family="-apple-system, sans-serif" font-size="14" font-weight="700" fill="#F8FAFC">Shuffled Quiz /q/:id</text>
+    <text x="18" y="78" font-family="-apple-system, sans-serif" font-size="11.8" fill="#CBD5E1">Anti-guessing shield &amp;</text>
+    <text x="18" y="96" font-family="-apple-system, sans-serif" font-size="11.8" fill="#CBD5E1">server-side grading</text>
+  </g>
+  <line x1="928" y1="127" x2="960" y2="127" stroke="#34D399" stroke-width="2" marker-end="url(#arr)"/>
+
+  <g transform="translate(964, 62)">
+    <rect width="192" height="130" rx="12" fill="#1E293B" stroke="#10B981"/>
+    <text x="18" y="28" font-family="ui-monospace, monospace" font-size="10.5" font-weight="700" fill="#6EE7B7">05 · EVIDENCE</text>
+    <text x="18" y="56" font-family="-apple-system, sans-serif" font-size="14" font-weight="700" fill="#F8FAFC">SHA-256 Receipt</text>
+    <text x="18" y="78" font-family="-apple-system, sans-serif" font-size="11.8" fill="#CBD5E1">Live verify + SOC 2</text>
+    <text x="18" y="96" font-family="-apple-system, sans-serif" font-size="11.8" fill="#CBD5E1">JSON / CSV audit pack</text>
+  </g>
+</svg>
